@@ -3,10 +3,11 @@
 BINARY=server
 
 build:
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(BINARY) ./cmd/server
+	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(BINARY) ./cmd/server
 
 run:
-	PORT=8080 ./$(BINARY)
+	PORT=9090 ./$(BINARY)
 
 clean:
 	rm -f $(BINARY)
+	rm -f simple-server.db

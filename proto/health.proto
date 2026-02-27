@@ -1,0 +1,82 @@
+syntax = "proto3";
+
+package health;
+option go_package = "./internal/cluster/health";
+
+/**
+ * Cluster Support Service
+ * 
+ * High-performance binary orchestration layer for 
+ * inter-node communication and observability.
+ */
+
+service ClusterService {
+    // Nodes participate in a bidirectional heartbeat stream
+    rpc JoinCluster (stream Heartbeat) returns (stream ClusterCommand);
+    
+    // Global state synchronization
+    rpc SyncState (StateRequest) returns (StateResponse);
+}
+
+service NodeService {
+    // Remote management of compute resources
+    rpc ManageResource (ResourceAction) returns (ActionResponse);
+    
+    // Live log streaming from VM/LXC consoles
+    rpc StreamLogs (LogRequest) returns (stream LogLine);
+
+    // Advanced Watchdog for automated recovery
+    rpc ReportAlert (AlertRequest) returns (AlertResponse);
+}
+
+message Heartbeat {
+    string node_id = 1;
+    double cpu_usage = 2;
+    double mem_usage = 3;
+    int64 timestamp = 4;
+}
+
+message ClusterCommand {
+    string command_id = 1;
+    string action = 2; // MIGRATE, EVACUATE, UPGRADE
+    string target_resource = 3;
+}
+
+message ResourceAction {
+    string action = 1; // START, STOP, REBOOT, SNAPSHOT
+    string resource_type = 2; // VM, LXC
+    string resource_id = 3;
+}
+
+message ActionResponse {
+    bool success = 1;
+    string message = 2;
+}
+
+message StateRequest {
+    string node_id = 1;
+}
+
+message StateResponse {
+    string cluster_config_json = 1;
+}
+
+message LogRequest {
+    string resource_id = 1;
+}
+
+message LogLine {
+    string line = 1;
+    string stream = 2; // STDOUT, STDERR
+}
+
+message AlertRequest {
+    string node_id = 1;
+    string level = 2; // INFO, WARNING, CRITICAL
+    string message = 3;
+    string component = 4;
+}
+
+message AlertResponse {
+    bool acknowledged = 1;
+}

@@ -1,0 +1,17 @@
+[Unit]
+Description=Simple-Server Hypervisor & Container Manager
+After=network.target libvirtd.service lxc.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/simple-server
+ExecStart=/opt/simple-server/server
+Restart=always
+RestartSec=5
+StandardOutput=syslog
+StandardError=syslog
+SyslogIdentifier=simple-server
+
+[Install]
+WantedBy=multi-user.target

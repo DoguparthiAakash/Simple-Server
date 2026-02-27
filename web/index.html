@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple-Server | Dashboard</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Main Styles -->
+    <link rel="stylesheet" href="styles.css">
+    <!-- Phosphor Icons for modern sleek icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <!-- Chart.js for Live Metrics -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- xterm.js for Web Console -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm/css/xterm.css" />
+    <script src="https://cdn.jsdelivr.net/npm/xterm/lib/xterm.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit/lib/xterm-addon-fit.js"></script>
+    <!-- noVNC for KVM Console -->
+    <script type="module" crossorigin="anonymous">
+        import RFB from 'https://cdn.jsdelivr.net/npm/@novnc/novnc@1.4.0/core/rfb.js';
+        window.RFB = RFB; // Expose globally for app.js
+    </script>
+</head>
+
+<body>
+    <div class="app-layout">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <i class="ph-fill ph-hard-drives"></i>
+                <h2>Simple-Server</h2>
+            </div>
+            <!-- Namespace Switcher -->
+            <div class="namespace-picker" style="padding: 16px; border-bottom: 1px solid rgba(255,255,255,0.1);">
+                <label
+                    style="font-size: 10px; color: rgba(255,255,255,0.5); text-transform: uppercase;">Namespace</label>
+                <select id="namespace-switcher"
+                    style="width: 100%; background: rgba(0,0,0,0.3); color: white; border: 1px solid rgba(255,255,255,0.1); border-radius: 4px; padding: 4px; margin-top: 4px;">
+                    <option value="default">Default Namespace</option>
+                </select>
+            </div>
+            <nav class="sidebar-nav">
+                <a href="#" class="nav-item active" data-view="dashboard">
+                    <i class="ph ph-squares-four"></i>
+                    <span>Dashboard</span>
+                </a>
+                <a href="#" class="nav-item" data-view="vms">
+                    <i class="ph ph-desktop"></i>
+                    <span>Virtual Machines</span>
+                </a>
+                <a href="#" class="nav-item" data-view="lxc">
+                    <i class="ph ph-box-cube"></i>
+                    <span>Containers</span>
+                </a>
+                <a href="#" class="nav-item" data-view="storage">
+                    <i class="ph ph-database"></i>
+                    <span>Storage</span>
+                </a>
+                <a href="#" class="nav-item" data-view="network">
+                    <i class="ph ph-plugs-connected"></i>
+                    <span>Network</span>
+                </a>
+                <a href="#" class="nav-item" data-view="ingress">
+                    <i class="ph ph-intersect"></i>
+                    <span>Ingress Gateway</span>
+                </a>
+                <a href="#" class="nav-item" data-view="dr">
+                    <i class="ph ph-shield-check"></i>
+                    <span>Disaster Recovery</span>
+                </a>
+                <a href="#" class="nav-item" data-view="namespaces">
+                    <i class="ph ph-users-four"></i>
+                    <span>Namespaces & Quotas</span>
+                </a>
+                <a href="#" class="nav-item" data-view="cluster">
+                    <i class="ph ph-cluster"></i>
+                    <span>Datacenter</span>
+                </a>
+            </nav>
+            <div class="sidebar-footer">
+                <a href="#" class="nav-item">
+                    <i class="ph ph-gear"></i>
+                    <span>Settings</span>
+                </a>
+                <a href="#" class="nav-item" onclick="logout(event)" style="color: var(--danger)">
+                    <i class="ph ph-sign-out"></i>
+                    <span>Log Out</span>
+                </a>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+            <header class="topbar">
+                <div class="search-bar">
+                    <i class="ph ph-magnifying-glass"></i>
+                    <input type="text" placeholder="Search resources...">
+                </div>
+                <div class="topbar-actions">
+                    <button class="btn btn-icon"><i class="ph ph-bell"></i></button>
+                    <button class="btn btn-primary" id="btn-create-resource">
+                        <i class="ph ph-plus"></i> Create
+                    </button>
+                    <div class="user-avatar" title="Active Admin Session">
+                        <span id="nav-user">Admin</span>
+                    </div>
+                </div>
+            </header>
+
+            <div class="content-view active" id="view-dashboard">
+                <div class="header-section">
+                    <h1>Datacenter Overview</h1>
+                    <p class="subtitle">Real-time metrics and status</p>
+                </div>
+
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-icon cpu"><i class="ph ph-cpu"></i></div>
+                        <div class="stat-info">
+                            <h3>CPU Usage</h3>
+                            <p class="value">12<span class="unit">%</span></p>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon memory"><i class="ph ph-memory"></i></div>
+                        <div class="stat-info">
+                            <h3>Memory Usage</h3>
+                            <p class="value">4.2<span class="unit">GB</span></p>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon storage"><i class="ph ph-database"></i></div>
+                        <div class="stat-info">
+                            <h3>Storage Used</h3>
+                            <p class="value">45<span class="unit">%</span></p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Live Metrics Chart Section -->
+                <div class="section-card" style="margin-bottom: 32px;">
+                    <div class="section-header">
+                        <h2>Host Resource Usage</h2>
+                    </div>
+                    <div style="height: 300px; position: relative;">
+                        <canvas id="metricsChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="dashboard-sections">
+                    <div class="section-card">
+                        <div class="section-header">
+                            <h2>Recent Activity</h2>
+                        </div>
+                        <div class="activity-list" id="activity-feed">
+                            <!-- Populated dynamically -->
+                            <div class="activity-item">
+                                <div class="activity-icon success"><i class="ph ph-check-circle"></i></div>
+                                <div class="activity-details">
+                                    <p>System initialized successfully</p>
+                                    <span class="time">Just now</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="section-card">
+                        <div class="section-header">
+                            <h2>Node Status</h2>
+                        </div>
+                        <div class="node-status">
+                            <div class="status-row">
+                                <span>Status</span>
+                                <span class="badge success">Online</span>
+                            </div>
+                            <div class="status-row">
+                                <span>Uptime</span>
+                                <span>14 days, 2 hrs</span>
+                            </div>
+                            <div class="status-row">
+                                <span>Active VMs</span>
+                                <span id="dash-vm-count">0</span>
+                            </div>
+                            <div class="status-row">
+                                <span>Active Containers</span>
+                                <span id="dash-lxc-count">0</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="section-card">
+                        <div class="section-header">
+                            <h2>Hardware Control</h2>
+                        </div>
+                        <div class="form-group" style="padding: 12px 0;">
+                            <label style="font-size: 12px; margin-bottom: 8px;">Performance Mode</label>
+                            <select id="perf-mode-select" style="width: 100%;" onchange="applyPerfMode(this.value)">
+                                <option value="powersave">Power Save (Cool & Quiet)</option>
+                                <option value="performance">Performance (Max Speed)</option>
+                                <option value="ondemand">On Demand (Balanced)</option>
+                            </select>
+                        </div>
+                        <p style="font-size: 11px; color: var(--text-muted); line-height: 1.4;">
+                            Adjusting the scaling governor affects thermal output and energy consumption.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Virtual Machines View -->
+            <div class="content-view" id="view-vms">
+                <div class="header-section">
+                    <h1>Virtual Machines</h1>
+                    <p class="subtitle">Manage fully isolated KVM guests</p>
+                </div>
+                <div class="table-container">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Status</th>
+                                <th>CPU</th>
+                                <th>Memory</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="vms-table-body">
+                            <!-- Populated dynamically via JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Containers View -->
+            <div class="content-view" id="view-lxc">
+                <div class="header-section">
+                    <h1>Containers</h1>
+                    <p class="subtitle">Manage lightweight LXC environments</p>
+                </div>
+                <div class="table-container">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Status</th>
+                                <th>Template</th>
+                                <th>Memory</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="lxc-table-body">
+                            <!-- Populated dynamically via JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Storage View -->
+            <div class="content-view" id="view-storage">
+                <div class="header-section">
+                    <h1>Storage</h1>
+                    <p class="subtitle">Manage OS ISOs and Virtual Disks</p>
+                </div>
+
+                <div class="dashboard-sections" style="grid-template-columns: 1fr;">
+                    <div class="section-card upload-zone" id="upload-zone">
+                        <i class="ph ph-cloud-arrow-up"
+                            style="font-size: 48px; color: var(--primary); margin-bottom: 16px;"></i>
+                        <h3>Upload File to Storage</h3>
+                        <p style="color: var(--text-muted); margin-bottom: 16px;">Drag and drop ISO or QCOW2 files here,
+                            or click to browse.</p>
+                        <input type="file" id="file-upload-input" style="display: none;" accept=".iso,.qcow2,.img">
+                        <button class="btn btn-primary"
+                            onclick="document.getElementById('file-upload-input').click()">Select File</button>
+                        <div id="upload-progress"
+                            style="display: none; margin-top: 16px; width: 100%; max-width: 400px;">
+                            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+                                <span id="upload-filename">file.iso</span>
+                                <span id="upload-percent">0%</span>
+                            </div>
+                            <div
+                                style="background: var(--bg-color); border-radius: 4px; height: 8px; overflow: hidden;">
+                                <div id="upload-bar"
+                                    style="background: var(--primary); height: 100%; width: 0%; transition: width 0.2s;">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="table-container" style="margin-top: 32px;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>File Name</th>
+                                <th>Type</th>
+                                <th>Size</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="storage-table-body">
+                            <!-- Populated dynamically via JS -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- vSAN Storage Map -->
+                <div class="section-card" style="margin-top: 32px;">
+                    <div class="section-header">
+                        <h2>Distributed vSAN Performance & Health</h2>
+                        <span class="badge badge-success">Cluster Active</span>
+                    </div>
+                    <div id="vsan-map" class="storage-map-grid"
+                        style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; padding: 20px;">
+                        <!-- vSAN nodes and replicas will be rendered here -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- Network Section -->
+            <div class="content-view" id="view-network">
+                <div class="header-section">
+                    <h1>Network</h1>
+                    <p class="subtitle">Manage virtual networks and bridges</p>
+                </div>
+                <div class="section-card">
+                    <div class="section-header">
+                        <h2>Linux Bridges</h2>
+                        <button class="btn btn-primary"
+                            onclick="document.getElementById('create-network-modal').style.display='flex'">
+                            <i class="ph ph-plus"></i> Create Bridge
+                        </button>
+                    </div>
+                    <div class="table-container">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Name</th>
+                                    <th>Interfaces</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="network-table-body">
+                                <!-- Populated dynamically via JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="section-card" style="margin-top: 32px;">
+                        <div class="section-header">
+                            <h2>Software-Defined (VXLAN) Overlays</h2>
+                            <button class="btn btn-primary"
+                                onclick="document.getElementById('create-sdn-modal').style.display='flex'">
+                                <i class="ph ph-plus"></i> Create Virtual Network
+                            </button>
+                        </div>
+                        <div class="table-container">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Network Name</th>
+                                        <th>VNI</th>
+                                        <th>VPC Link</th>
+                                        <th>Bridge</th>
+                                        <th>Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="sdn-table-body">
+                                    <!-- Populated dynamically via JS -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="section-card" style="margin-top: 32px;">
+                        <div class="section-header">
+                            <h2>Virtual Private Clouds (VPC - L3 Isolation)</h2>
+                            <button class="btn btn-secondary"
+                                onclick="document.getElementById('add-vpc-modal').style.display='flex'">
+                                <i class="ph ph-plus"></i> New VPC
+                            </button>
+                        </div>
+                        <div class="table-container">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>VPC Name</th>
+                                        <th>Subnet</th>
+                                        <th>Gateway</th>
+                                        <th>Isolation</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="vpcs-table-body">
+                                    <!-- Populated via JS -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- Cluster View -->
+            <div class="content-view" id="view-cluster">
+                <div class="header-section">
+                    <h1>Datacenter Cluster</h1>
+                    <p class="subtitle">Autonomous node discovery and resource federation</p>
+                </div>
+                <div class="table-container">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Hostname</th>
+                                <th>IP Address</th>
+                                <th>CPU</th>
+                                <th>Memory</th>
+                                <th>Resources</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="cluster-table-body">
+                            <!-- Populated via JS -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Trace Observability Drawer -->
+                <div class="section-card" style="margin-top: 24px;">
+                    <div class="section-header">
+                        <h2><i class="ph ph-activity"></i> Distributed Tracing (OpenTelemetry)</h2>
+                        <span class="badge badge-success">gRPC Control Plane Active</span>
+                    </div>
+                    <div id="trace-viewer"
+                        style="padding: 16px; font-family: monospace; font-size: 12px; background: rgba(0,0,0,0.2); border-radius: 8px; max-height: 200px; overflow-y: auto;">
+                        <div style="color: var(--primary);">[CLUSTER] Initializing gRPC stream... OK</div>
+                        <div style="color: var(--secondary);">[TRACE] Starting observability span: ClusterHeartbeat
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- Disaster Recovery View -->
+            <div class="content-view" id="view-dr" style="display: none;">
+                <div class="header-section">
+                    <h1>Disaster Recovery & Geo-Replication</h1>
+                    <div style="display: flex; gap: 8px;">
+                        <button class="btn btn-secondary"
+                            onclick="document.getElementById('add-target-modal').style.display='flex'">
+                            <i class="ph ph-cloud-arrow-up"></i> Add Backup Target
+                        </button>
+                        <button class="btn btn-primary"
+                            onclick="document.getElementById('create-policy-modal').style.display='flex'">
+                            <i class="ph ph-shield-check"></i> Create Policy
+                        </button>
+                    </div>
+                </div>
+
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-header">
+                            <i class="ph ph-globe" style="color: var(--primary);"></i>
+                            <span>Offsite Health</span>
+                        </div>
+                        <div class="stat-value">Healthy</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-header">
+                            <i class="ph ph-floppy-disk"></i>
+                            <span>Total Backups</span>
+                        </div>
+                        <div id="stat-total-backups" class="stat-value">...</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-header">
+                            <i class="ph ph-timer"></i>
+                            <span>Next Sync</span>
+                        </div>
+                        <div class="stat-value">5m 0s</div>
+                    </div>
+                </div>
+
+                <div class="section-card" style="margin-top: 24px;">
+                    <div class="section-header">
+                        <h2>Backup Targets (S3/SSH)</h2>
+                    </div>
+                    <div class="table-container">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Target Name</th>
+                                    <th>Type</th>
+                                    <th>Endpoint</th>
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="dr-targets-body">
+                                <!-- JS Populated -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="section-card" style="margin-top: 24px;">
+                    <div class="section-header">
+                        <h2>Protection Policies</h2>
+                    </div>
+                    <div class="table-container">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Resource</th>
+                                    <th>Target</th>
+                                    <th>Frequency</th>
+                                    <th>Retention</th>
+                                    <th>Last Success</th>
+                                </tr>
+                            </thead>
+                            <tbody id="dr-policies-body">
+                                <!-- JS Populated -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Namespaces View -->
+            <div class="content-view" id="view-namespaces" style="display: none;">
+                <div class="header-section">
+                    <h1>Namespaces & Resource Quotas</h1>
+                    <button class="btn btn-primary" onclick="showAddNamespaceModal()">
+                        <i class="ph ph-plus"></i> New Namespace
+                    </button>
+                </div>
+                <div class="section-card">
+                    <div class="table-container">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Namespace</th>
+                                    <th>Quota: CPU</th>
+                                    <th>Quota: RAM</th>
+                                    <th>Quota: Storage</th>
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="namespaces-table-body">
+                                <!-- Populated via JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Modals -->
+    <div class="modal-backdrop" id="create-modal">
+        <div class="modal">
+            <div class="modal-header">
+                <h2>Create Resource</h2>
+                <button class="btn-close" id="btn-close-modal"><i class="ph ph-x"></i></button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Resource Type</label>
+                    <select id="resource-type">
+                        <option value="vm">Virtual Machine (KVM)</option>
+                        <option value="lxc">Container (LXC)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Name</label>
+                    <input type="text" id="resource-name" placeholder="e.g. web-server-01">
+                </div>
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>CPU Cores</label>
+                        <input type="number" id="resource-cpu" value="2" min="1">
+                    </div>
+                    <div class="form-group">
+                        <label>Memory (MB)</label>
+                        <input type="number" id="resource-memory" value="2048" min="256" step="256">
+                    </div>
+                </div>
+                <!-- Specific inputs toggled via JS -->
+                <div class="form-group" id="group-template" style="display: none;">
+                    <label>OS Template</label>
+                    <select id="resource-template">
+                        <option value="alpine">Alpine Linux</option>
+                        <option value="ubuntu">Ubuntu 22.04</option>
+                        <option value="debian">Debian 12</option>
+                    </select>
+                </div>
+                <div class="form-group" id="group-disk">
+                    <label>Disk Image Path</label>
+                    <input type="text" id="resource-disk" placeholder="/var/lib/images/disk.qcow2">
+                </div>
+                <div class="form-group">
+                    <label>Network Bridge</label>
+                    <select id="resource-bridge">
+                        <option value="">NAT (User-Networking / Default)</option>
+                    </select>
+                </div>
+                <div class="form-group" id="group-vni">
+                    <label>Virtual Network ID (SDN VNI)</label>
+                    <input type="number" id="resource-vni" value="0" min="0" placeholder="0 = Local Only">
+                </div>
+                <!-- vSAN Storage Replication (VM only) -->
+                <div class="form-group" id="group-replication">
+                    <label>Storage Replication (vSAN)</label>
+                    <select id="resource-replication">
+                        <option value="1">1 Replica (No Redundancy)</option>
+                        <option value="2">2 Replicas (Mirroring)</option>
+                        <option value="3">3 Replicas (High Availability)</option>
+                    </select>
+                </div>
+                <!-- Cloud-init (VM only) -->
+                <div id="group-cloudinit">
+                    <div class="form-group">
+                        <label>SSH Public Keys (authorized_keys)</label>
+                        <textarea id="resource-ssh-keys" placeholder="ssh-rsa AAAAB3..." rows="2"></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label>Custom User Data (YAML)</label>
+                        <textarea id="resource-user-data" placeholder="package_upgrade: true" rows="3"></textarea>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="btn-cancel-modal">Cancel</button>
+                <button class="btn btn-primary" id="btn-submit-create">Create</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Create Network Modal -->
+    <div class="modal" id="create-network-modal" style="display: none;">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Create Linux Bridge</h2>
+                <button class="btn btn-secondary btn-icon"
+                    onclick="document.getElementById('create-network-modal').style.display='none'">
+                    <i class="ph ph-x"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Bridge Name (e.g. br0, virbr1)</label>
+                    <input type="text" id="network-name" placeholder="br0" required>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-primary" onclick="createNetwork()">Create</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Snapshot Modal -->
+    <div class="modal" id="snapshot-modal" style="display: none; align-items: center; justify-content: center;">
+        <div class="modal-content" style="max-width: 500px">
+            <div class="modal-header">
+                <h2><i class="ph ph-camera"></i> <span id="snapshot-modal-title">Snapshots</span></h2>
+                <button class="btn btn-secondary btn-icon" id="btn-close-snapshot-modal"><i
+                        class="ph ph-x"></i></button>
+            </div>
+            <div class="modal-body" style="padding: 24px;">
+                <div class="form-group" style="margin-bottom: 24px;">
+                    <label>New Snapshot Name</label>
+                    <div style="display: flex; gap: 8px; margin-top: 8px;">
+                        <input type="text" id="snapshot-name" placeholder="e.g. before-upgrade">
+                        <button class="btn btn-primary" id="btn-create-snapshot">Create</button>
+                    </div>
+                </div>
+
+                <h3
+                    style="margin-bottom: 12px; font-size: 14px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted)">
+                    Restore Points</h3>
+                <div id="snapshot-list-container" style="max-height: 250px; overflow-y: auto;">
+                    <!-- Snapshots injected here -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Migration Modal -->
+    <div class="modal" id="migrate-modal" style="display: none;">
+        <div class="modal-content" style="max-width: 500px;">
+            <div class="modal-header">
+                <h2><i class="ph ph-airplane-tilt"></i> Live Migration</h2>
+                <button class="btn btn-secondary btn-icon" id="btn-close-migrate-modal">
+                    <i class="ph ph-x"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 14px; margin-bottom: 20px; color: var(--text-muted);">
+                    Select a target node to move <strong id="migrate-vm-name">VM</strong>. Memory state will be
+                    transferred live over the network.
+                </p>
+
+                <div class="form-group">
+                    <label>Target Node</label>
+                    <select id="migrate-target-node" style="width: 100%;">
+                        <!-- Nodes populated by JS -->
+                    </select>
+                </div>
+
+                <div style="margin-top: 24px; display: flex; justify-content: flex-end; gap: 12px;">
+                    <button class="btn btn-secondary" id="btn-cancel-migrate">Cancel</button>
+                    <button class="btn btn-primary" id="btn-submit-migrate">Start Migration</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add Backup Target Modal -->
+    <div class="modal-overlay" id="add-target-modal" style="display: none;">
+        <div class="modal">
+            <div class="modal-header">
+                <h2>Authorize Offsite Target</h2>
+                <button class="btn-close" onclick="document.getElementById('add-target-modal').style.display='none'"><i
+                        class="ph ph-x"></i></button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Target Name</label>
+                    <input type="text" id="target-name" placeholder="e.g. AWS Offsite - Oregon">
+                </div>
+                <div class="form-group">
+                    <label>Storage Type</label>
+                    <select id="target-type">
+                        <option value="s3">S3-Compatible Object Storage</option>
+                        <option value="ssh">Remote rsync/SSH site</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Endpoint / Hostname</label>
+                    <input type="text" id="target-endpoint" placeholder="s3.us-west-2.amazonaws.com or 10.0.0.5">
+                </div>
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Access Key / User</label>
+                        <input type="text" id="target-access" placeholder="AKIA...">
+                    </div>
+                    <div class="form-group">
+                        <label>Secret Key / Password</label>
+                        <input type="password" id="target-secret">
+                    </div>
+                </div>
+                <div id="s3-options">
+                    <div class="form-group">
+                        <label>Bucket Name</label>
+                        <input type="text" id="target-bucket">
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary"
+                    onclick="document.getElementById('add-target-modal').style.display='none'">Cancel</button>
+                <button class="btn btn-primary" id="btn-submit-dr-target">Add Target</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Create Protection Policy Modal -->
+    <div class="modal-overlay" id="create-policy-modal" style="display: none;">
+        <div class="modal">
+            <div class="modal-header">
+                <h2>New Protection Policy</h2>
+                <button class="btn-close"
+                    onclick="document.getElementById('create-policy-modal').style.display='none'"><i
+                        class="ph ph-x"></i></button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Resource to Protect</label>
+                    <input type="text" id="policy-resource-id" placeholder="Enter ID of VM/LXC">
+                </div>
+                <div class="form-group">
+                    <label>Target Repository</label>
+                    <select id="policy-target-select">
+                        <option value="">Select a target...</option>
+                    </select>
+                </div>
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Frequency (min)</label>
+                        <input type="number" id="policy-frequency" value="60" min="5">
+                    </div>
+                    <div class="form-group">
+                        <label>Retention (count)</label>
+                        <input type="number" id="policy-retention" value="30" min="1">
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary"
+                    onclick="document.getElementById('create-policy-modal').style.display='none'">Cancel</button>
+                <button class="btn btn-primary" id="btn-submit-dr-policy">Apply Protection</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Web Console Modal -->
+    <div class="modal" id="console-modal" style="display: none; align-items: center; justify-content: center;">
+        <div class="modal-content"
+            style="width: 90vw; max-width: 1200px; max-height: 90vh; display: flex; flex-direction: column;">
+            <div class="modal-header">
+                <h2><i class="ph ph-terminal"></i> Console: <span id="console-title">Loading...</span></h2>
+                <button class="btn btn-secondary btn-icon" id="btn-close-console" title="Disconnect and Close">
+                    <i class="ph ph-x"></i>
+                </button>
+            </div>
+            <div class="modal-body"
+                style="background: #000; padding: 12px; flex-grow: 1; min-height: 500px; display: flex; flex-direction: column;">
+                <div id="terminal-container" style="flex-grow: 1;"></div>
+            </div>
+        </div>
+    </div>
+
+    <link rel="stylesheet" href="https://unpkg.com/xterm@5.3.0/css/xterm.css" />
+    <script src="https://unpkg.com/xterm@5.3.0/xterm.js"></script>
+    <script src="https://unpkg.com/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
+    <script src="app.js"></script>
+    <script>
+        function logout(e) {
+            e.preventDefault();
+            localStorage.removeItem('ss_jwt');
+            localStorage.removeItem('ss_user');
+            localStorage.removeItem('ss_role');
+            window.location.href = '/login.html';
+        }
+    </script>
+    <!-- Create Namespace Modal -->
+    <div class="modal" id="add-namespace-modal">
+        <div class="modal-content">
+            <h2><i class="ph ph-plus"></i> Create Namespace</h2>
+            <div class="form-group">
+                <label>Namespace Name</label>
+                <input type="text" id="ns-name" placeholder="e.g. dev-team-alpha">
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Max CPU Cores</label>
+                    <input type="number" id="ns-cpu" value="4">
+                </div>
+                <div class="form-group">
+                    <label>Max RAM (MB)</label>
+                    <input type="number" id="ns-mem" value="4096">
+                </div>
+            </div>
+            <div class="form-group">
+                <label>Max Storage (GB)</label>
+                <input type="number" id="ns-storage" value="50">
+            </div>
+            <div class="modal-actions">
+                <button class="btn btn-secondary" onclick="this.closest('.modal').style.display='none'">Cancel</button>
+                <button class="btn btn-primary" id="btn-submit-ns">Create Namespace</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Create VPC Modal -->
+    <div class="modal" id="add-vpc-modal">
+        <div class="modal-content">
+            <h2><i class="ph ph-plus"></i> Create VPC (L3 Isolation)</h2>
+            <div class="form-group">
+                <label>VPC Name</label>
+                <input type="text" id="vpc-name" placeholder="e.g. prod-vpc">
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Subnet (CIDR)</label>
+                    <input type="text" id="vpc-subnet" placeholder="10.0.0.0/24">
+                </div>
+                <div class="form-group">
+                    <label>Gateway IP</label>
+                    <input type="text" id="vpc-gateway" placeholder="10.0.0.1">
+                </div>
+            </div>
+            <div class="modal-actions">
+                <button class="btn btn-secondary" onclick="this.closest('.modal').style.display='none'">Cancel</button>
+                <button class="btn btn-primary" id="btn-submit-vpc">Create VPC</button>
+            </div>
+        </div>
+    </div>
+
+</body>
+
+</html>

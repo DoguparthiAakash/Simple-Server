@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple-Server | Login</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <style>
+        body {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+        }
+
+        .login-card {
+            background: var(--card-bg);
+            backdrop-filter: blur(35px) saturate(200%);
+            -webkit-backdrop-filter: blur(35px) saturate(200%);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 20px;
+            padding: 40px;
+            width: 100%;
+            max-width: 400px;
+            box-shadow: 0 24px 48px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+            text-align: center;
+        }
+
+        .login-card i {
+            font-size: 48px;
+            color: var(--primary);
+            margin-bottom: 16px;
+        }
+
+        .login-card h2 {
+            font-size: 24px;
+            margin-bottom: 8px;
+        }
+
+        .login-card p {
+            color: var(--text-muted);
+            margin-bottom: 32px;
+            font-size: 14px;
+        }
+
+        .login-card .form-group {
+            text-align: left;
+            margin-bottom: 20px;
+        }
+
+        .login-card input {
+            width: 100%;
+            padding: 12px 16px;
+        }
+
+        .login-card .btn-primary {
+            width: 100%;
+            padding: 12px;
+            margin-top: 12px;
+            justify-content: center;
+            font-size: 16px;
+        }
+
+        #error-msg {
+            color: var(--danger);
+            font-size: 14px;
+            margin-top: 16px;
+            display: none;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="login-card">
+        <i class="ph-fill ph-hard-drives"></i>
+        <h2>Welcome Back</h2>
+        <p>Sign in to manage your datacenter</p>
+
+        <form id="login-form">
+            <div class="form-group">
+                <label>Username</label>
+                <input type="text" id="username" required placeholder="admin">
+            </div>
+            <div class="form-group">
+                <label>Password</label>
+                <input type="password" id="password" required placeholder="••••••••">
+            </div>
+            <button type="submit" class="btn btn-primary" id="btn-login">Sign In <i
+                    class="ph ph-arrow-right"></i></button>
+            <div id="error-msg">Invalid credentials</div>
+        </form>
+    </div>
+
+    <script>
+        document.getElementById('login-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const u = document.getElementById('username').value.trim();
+            const p = document.getElementById('password').value.trim();
+            const btn = document.getElementById('btn-login');
+            const err = document.getElementById('error-msg');
+
+            err.style.display = 'none';
+            btn.disabled = true;
+            btn.innerHTML = '<i class="ph ph-spinner ph-spin"></i> Authenticating...';
+
+            try {
+                const res = await fetch('/api/v1/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: u, password: p })
+                });
+
+                const data = await res.json();
+
+                if (!res.ok) {
+                    throw new Error(data.error || 'Login failed');
+                }
+
+                // Store JWT and Role locally
+                localStorage.setItem('ss_jwt', data.token);
+                localStorage.setItem('ss_role', data.role);
+                localStorage.setItem('ss_user', u);
+
+                // Redirect to main app
+                window.location.href = '/';
+
+            } catch (error) {
+                err.innerText = error.message;
+                err.style.display = 'block';
+                btn.disabled = false;
+                btn.innerHTML = 'Sign In <i class="ph ph-arrow-right"></i>';
+            }
+        });
+
+        // If already logged in, skip splash
+        if (localStorage.getItem('ss_jwt')) {
+            window.location.href = '/';
+        }
+    </script>
+</body>
+
+</html>
