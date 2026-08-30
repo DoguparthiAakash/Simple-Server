@@ -114,6 +114,15 @@ type ProtectionPolicy struct {
 	LastSuccess string `json:"last_success"`
 }
 
+// AuditLog represents an action taken in the system
+type AuditLog struct {
+	ID        string `json:"id"`
+	UserID    string `json:"user_id"`
+	Action    string `json:"action"`
+	Resource  string `json:"resource"`
+	Timestamp string `json:"timestamp"`
+}
+
 type Store struct {
 	db *sql.DB
 	mu sync.RWMutex
@@ -209,6 +218,13 @@ func (s *Store) init() error {
 		name TEXT NOT NULL,
 		subnet TEXT NOT NULL,
 		gateway_ip TEXT NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS audit_log (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL,
+		action TEXT NOT NULL,
+		resource TEXT NOT NULL,
+		timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
 	`
 
@@ -640,6 +656,35 @@ func (s *Store) ListVPCs(nsID string) ([]VPC, error) {
 		vpcs = append(vpcs, v)
 	}
 	return vpcs, nil
+}
+
+// --- Audit Log Methods ---
+
+func (s *Store) AddAuditLog(log AuditLog) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	query := `INSERT INTO audit_log (id, user_id, action, resource) VALUES (?, ?, ?, ?)`
+	_, err := s.db.Exec(query, log.ID, log.UserID, log.Action, log.Resource)
+	return err
+}
+
+func (s *Store) ListAuditLogs() ([]AuditLog, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rows, err := s.db.Query("SELECT id, user_id, action, resource, timestamp FROM audit_log ORDER BY timestamp DESC LIMIT 100")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var logs []AuditLog
+	for rows.Next() {
+		var l AuditLog
+		if err := rows.Scan(&l.ID, &l.UserID, &l.Action, &l.Resource, &l.Timestamp); err != nil {
+			return nil, err
+		}
+		logs = append(logs, l)
+	}
+	return logs, nil
 }
 
 func (s *Store) Close() error {

@@ -1,4 +1,4 @@
-package api
+package handler
 
 import (
 	crypto_rand "crypto/rand"
@@ -6,18 +6,16 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"pi-automation-starter/internal/hardware"
+	"simple-server/internal/hardware"
 	"strings"
 
-	jwt "github.com/golang-jwt/jwt/v5"
-
-	"pi-automation-starter/internal/cluster"
-	"pi-automation-starter/internal/container"
-	"pi-automation-starter/internal/hypervisor"
-	"pi-automation-starter/internal/metrics"
-	"pi-automation-starter/internal/network"
-	"pi-automation-starter/internal/storage"
-	"pi-automation-starter/internal/store"
+	"simple-server/internal/cluster"
+	"simple-server/internal/container"
+	"simple-server/internal/hypervisor"
+	"simple-server/internal/metrics"
+	"simple-server/internal/network"
+	"simple-server/internal/storage"
+	"simple-server/internal/store"
 )
 
 type API struct {
@@ -50,84 +48,11 @@ func NewAPI(db *store.Store, clusterMgr *cluster.ClusterManager, vsanMgr *storag
 	}
 }
 
-func (api *API) requireAuth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		// Extract token from Authorization header or query parameter (for WebSockets)
-		authHeader := r.Header.Get("Authorization")
-		var tokenStr string
-
-		if authHeader != "" && strings.HasPrefix(authHeader, "Bearer ") {
-			tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
-		} else if r.URL.Query().Get("token") != "" {
-			tokenStr = r.URL.Query().Get("token")
-		}
-
-		if tokenStr == "" {
-			writeError(w, http.StatusUnauthorized, "missing authentication token")
-			return
-		}
-
-		// Verify Token
-		token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
-			if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, fmt.Errorf("unexpected signing method")
-			}
-			return JWTSecretKey, nil
-		})
-
-		if err != nil || !token.Valid {
-			writeError(w, http.StatusUnauthorized, "invalid or expired token")
-			return
-		}
-
-		// Proceed to endpoint
-		next(w, r)
-	}
+func (api *API) DB() *store.Store {
+	return api.db
 }
 
-func (api *API) SetupRoutes(mux *http.ServeMux) http.Handler {
-	// Public routes
-	mux.HandleFunc("/api/v1/auth/login", api.handleLogin)
 
-	// Protected routes
-	mux.HandleFunc("/api/v1/vms", api.requireAuth(api.handleVMs))
-	mux.HandleFunc("/api/v1/vms/", api.requireAuth(api.handleVMAction))
-
-	mux.HandleFunc("/api/v1/lxc", api.requireAuth(api.handleLXC))
-	mux.HandleFunc("/api/v1/lxc/", api.requireAuth(api.handleLXCAction))
-
-	mux.HandleFunc("/api/v1/storage", api.requireAuth(api.handleStorage))
-	mux.HandleFunc("/api/v1/storage/vsan/disks", api.requireAuth(api.handleVSANDisks))
-	mux.HandleFunc("/api/v1/storage/", api.requireAuth(api.handleStorageAction))
-
-	mux.HandleFunc("/api/v1/network", api.requireAuth(api.handleNetwork))
-	mux.HandleFunc("/api/v1/network/sdn", api.requireAuth(api.handleSDN))
-	mux.HandleFunc("/api/v1/network/ingress", api.requireAuth(api.handleIngress))
-	mux.HandleFunc("/api/v1/network/", api.requireAuth(api.handleNetworkAction))
-
-	mux.HandleFunc("/api/v1/hardware", api.requireAuth(api.handleHardware))
-	mux.HandleFunc("/api/v1/cluster/nodes", api.requireAuth(api.handleClusterNodes))
-	mux.HandleFunc("/api/v1/storage/vsan/rebalance", api.requireAuth(api.handleVSANRebalance))
-	mux.HandleFunc("/api/v1/storage/dr/targets", api.requireAuth(api.handleDRTargets))
-	mux.HandleFunc("/api/v1/storage/dr/policies", api.requireAuth(api.handleDRPolicies))
-	mux.HandleFunc("/api/v1/namespaces", api.requireAuth(api.handleNamespaces))
-	mux.HandleFunc("/api/v1/namespaces/", api.requireAuth(api.handleNamespaceUsage))
-	mux.HandleFunc("/api/v1/network/vpcs", api.requireAuth(api.handleVPCs))
-	mux.HandleFunc("/api/v1/metrics/stream", api.requireAuth(api.handleMetricsStream))
-
-	// Wrap entire router with Observability
-	return api.observabilityMiddleware(mux)
-}
-
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeError(w http.ResponseWriter, code int, msg string) {
-	writeJSON(w, code, map[string]string{"error": msg})
-}
 
 // NewID generates a simple random ID for resources
 func NewID() string {
@@ -138,7 +63,7 @@ func NewID() string {
 
 // --- VMs ---
 
-func (api *API) handleVMs(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleVMs(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		vms, err := api.db.ListVMs()
@@ -176,7 +101,7 @@ func (api *API) handleVMs(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (api *API) handleVMAction(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleVMAction(w http.ResponseWriter, r *http.Request) {
 	// Path like /api/v1/vms/{id}/start , /api/v1/vms/{id}/stop, /api/v1/vms/{id}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/vms/")
 	parts := strings.Split(path, "/")
@@ -197,7 +122,7 @@ func (api *API) handleVMAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(parts) == 2 && parts[1] == "vnc" {
-		api.handleVMVNC(w, r)
+		api.HandleVMVNC(w, r)
 		return
 	}
 
@@ -210,7 +135,7 @@ func (api *API) handleVMAction(w http.ResponseWriter, r *http.Request) {
 		case "stop":
 			err = api.kvm.StopVM(id)
 		case "snapshots":
-			api.handleVMSnapshots(id, w, r)
+			api.HandleVMSnapshots(id, w, r)
 			return
 		case "migrate":
 			var req struct {
@@ -245,7 +170,7 @@ func (api *API) handleVMAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(parts) >= 2 && parts[1] == "snapshots" && r.Method == http.MethodGet {
-		api.handleVMSnapshots(id, w, r)
+		api.HandleVMSnapshots(id, w, r)
 		return
 	}
 
@@ -254,7 +179,7 @@ func (api *API) handleVMAction(w http.ResponseWriter, r *http.Request) {
 
 // --- LXC ---
 
-func (api *API) handleLXC(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleLXC(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		containers, err := api.db.ListLXCs()
@@ -288,7 +213,7 @@ func (api *API) handleLXC(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (api *API) handleLXCAction(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleLXCAction(w http.ResponseWriter, r *http.Request) {
 	// Path like /api/v1/lxc/{id}/start
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/lxc/")
 	parts := strings.Split(path, "/")
@@ -309,7 +234,7 @@ func (api *API) handleLXCAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(parts) == 2 && parts[1] == "console" {
-		api.handleLXCConsole(w, r)
+		api.HandleLXCConsole(w, r)
 		return
 	}
 
@@ -348,7 +273,7 @@ func (api *API) handleLXCAction(w http.ResponseWriter, r *http.Request) {
 
 // --- Storage ---
 
-func (api *API) handleStorage(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleStorage(w http.ResponseWriter, r *http.Request) {
 	if api.storeMgr == nil {
 		writeError(w, http.StatusInternalServerError, "storage manager not initialized")
 		return
@@ -389,7 +314,7 @@ func (api *API) handleStorage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (api *API) handleStorageAction(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleStorageAction(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/storage/")
 	parts := strings.Split(path, "/")
 	filename := parts[0]
@@ -413,7 +338,7 @@ func (api *API) handleStorageAction(w http.ResponseWriter, r *http.Request) {
 
 // --- Metrics ---
 
-func (api *API) handleMetricsStream(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleMetricsStream(w http.ResponseWriter, r *http.Request) {
 	// Support Server-Sent Events (SSE)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -450,7 +375,7 @@ func (api *API) handleMetricsStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
-func (api *API) handleHardware(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleHardware(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -472,7 +397,7 @@ func (api *API) handleHardware(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "applied", "governor": req.Governor})
 }
 
-func (api *API) handleClusterNodes(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleClusterNodes(w http.ResponseWriter, r *http.Request) {
 	nodes := api.cluster.GetNodes()
 	recommendation, _ := api.scheduler.SelectNode()
 
@@ -481,7 +406,7 @@ func (api *API) handleClusterNodes(w http.ResponseWriter, r *http.Request) {
 		"recommended": recommendation,
 	})
 }
-func (api *API) handleVSANRebalance(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleVSANRebalance(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -504,7 +429,7 @@ func (api *API) handleVSANRebalance(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "rebalance_triggered"})
 }
 
-func (api *API) handleVSANDisks(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleVSANDisks(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -512,7 +437,7 @@ func (api *API) handleVSANDisks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, api.vsan.ListAllDisks())
 }
 
-func (api *API) handleSDN(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleSDN(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		nets, err := api.db.ListNetworks()
@@ -565,7 +490,7 @@ func (api *API) handleSDN(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (api *API) handleIngress(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleIngress(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		routes, err := api.db.ListIngressRoutes()
@@ -594,7 +519,7 @@ func (api *API) handleIngress(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (api *API) handleNetwork(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleNetwork(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		bridges, err := api.netMgr.ListBridges()
@@ -621,7 +546,7 @@ func (api *API) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (api *API) handleNetworkAction(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleNetworkAction(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/network/")
 	name := strings.TrimSpace(path)
 	if name == "" {
@@ -639,7 +564,7 @@ func (api *API) handleNetworkAction(w http.ResponseWriter, r *http.Request) {
 	writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 }
 
-func (api *API) handleDRTargets(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleDRTargets(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		targets, err := api.db.ListBackupTargets()
@@ -665,7 +590,7 @@ func (api *API) handleDRTargets(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (api *API) handleDRPolicies(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleDRPolicies(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		policies, err := api.db.ListProtectionPolicies()
@@ -713,7 +638,7 @@ func (api *API) enforceQuota(nsID string, reqCPU int, reqMem int64) error {
 	return nil
 }
 
-func (api *API) handleVPCs(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleVPCs(w http.ResponseWriter, r *http.Request) {
 	nsID := r.URL.Query().Get("namespace_id")
 	switch r.Method {
 	case http.MethodGet:
@@ -746,7 +671,7 @@ func (api *API) handleVPCs(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (api *API) handleNamespaces(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleNamespaces(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		ns, err := api.db.ListNamespaces()
@@ -772,7 +697,7 @@ func (api *API) handleNamespaces(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (api *API) handleNamespaceUsage(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleNamespaceUsage(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/namespaces/")
 	parts := strings.Split(path, "/")
 	if len(parts) == 0 || parts[0] == "" {

@@ -1,36 +1,199 @@
 #!/bin/bash
 
-# Simple-Server Headless Installer for Debian/Ubuntu
-# Run as root: curl -sSL https://... | sudo bash
+# ============================================================
+#   Simple-Server - Unified Installer
+#   Supports: Debian/Ubuntu/Raspbian and RHEL/Fedora/Arch
+#   Run as root from the project source directory.
+#   Usage: sudo bash install.sh
+# ============================================================
 
 set -e
 
-echo "Starting Simple-Server Installation..."
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
+info()    { echo -e "${CYAN}[INFO]${NC}  $1"; }
+success() { echo -e "${GREEN}[OK]${NC}    $1"; }
+warn()    { echo -e "${YELLOW}[WARN]${NC}  $1"; }
+die()     { echo -e "${RED}[ERROR]${NC} $1"; exit 1; }
 
-# 1. Update and install dependencies
-echo "Installing system dependencies..."
-apt-get update
-apt-get install -y qemu-kvm libvirt-clients libvirt-daemon-system bridge-utils lxc dnsmasq build-essential golang-go
+# ---- Detect OS Family ----
+detect_os() {
+    if [ -f /etc/os-release ]; then
+        . /etc/os-release
+        OS_FAMILY="${ID_LIKE:-$ID}"
+    else
+        die "Cannot detect OS. Only Linux is supported."
+    fi
+    info "Detected OS: $PRETTY_NAME (family: $OS_FAMILY)"
+}
 
-# 2. Setup directory structure
-echo "Setting up /opt/simple-server..."
-mkdir -p /opt/simple-server/images
-cp -r web /opt/simple-server/
+# ---- Detect Architecture ----
+detect_arch() {
+    ARCH=$(uname -m)
+    case "$ARCH" in
+        x86_64)  GOARCH="amd64" ;;
+        aarch64) GOARCH="arm64" ;;
+        riscv64) GOARCH="riscv64" ;;
+        armv7l)  GOARCH="arm" ;;
+        *)        die "Unsupported architecture: $ARCH" ;;
+    esac
+    info "Architecture: $ARCH (GOARCH=$GOARCH)"
+}
 
-# 3. Compiling the binary
-echo "Compiling Simple-Server..."
-go build -o /opt/simple-server/server cmd/server/main.go
+# ---- Install System Packages ----
+install_deps() {
+    info "Installing system dependencies..."
 
-# 4. Install systemd service
-echo "Installing systemd service..."
-cp deploy/simple-server.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable simple-server
-systemctl restart simple-server
+    if echo "$OS_FAMILY" | grep -qiE "debian|ubuntu|raspbian"; then
+        apt-get update -qq
+        apt-get install -y \
+            qemu-kvm libvirt-clients libvirt-daemon-system \
+            bridge-utils lxc dnsmasq \
+            build-essential curl git
+    elif echo "$OS_FAMILY" | grep -qiE "rhel|fedora|centos"; then
+        dnf install -y \
+            qemu-kvm libvirt libvirt-daemon-config-network bridge-utils lxc \
+            dnsmasq gcc curl git
+    elif echo "$OS_FAMILY" | grep -qi "arch"; then
+        pacman -Sy --noconfirm \
+            qemu libvirt bridge-utils lxc dnsmasq gcc curl git
+    else
+        warn "Unknown OS family. Make sure you have: qemu-kvm, libvirt, lxc, bridge-utils, dnsmasq, curl, git"
+    fi
+    success "System dependencies installed."
+}
 
-echo "-------------------------------------------------------"
-echo "Installation Complete!"
-echo "Simple-Server is now running as a background service."
-echo "Access the dashboard at: https://$(hostname -I | awk '{print $1}'):9090"
-echo "Default Credentials: admin / admin"
-echo "-------------------------------------------------------"
+# ---- Install Go ----
+install_go() {
+    if command -v go &>/dev/null; then
+        GO_VER=$(go version | awk '{print $3}')
+        success "Go already installed: $GO_VER"
+        return
+    fi
+    info "Installing Go 1.24..."
+    GO_URL="https://go.dev/dl/go1.24.0.linux-${GOARCH}.tar.gz"
+    curl -fsSL "$GO_URL" -o /tmp/go.tar.gz
+    rm -rf /usr/local/go
+    tar -C /usr/local -xzf /tmp/go.tar.gz
+    rm /tmp/go.tar.gz
+    export PATH=$PATH:/usr/local/go/bin
+    echo 'export PATH=$PATH:/usr/local/go/bin' >> /etc/profile.d/golang.sh
+    success "Go installed: $(go version)"
+}
+
+# ---- Install Rust ----
+install_rust() {
+    if command -v cargo &>/dev/null; then
+        success "Rust already installed: $(cargo --version)"
+        return
+    fi
+    info "Installing Rust toolchain..."
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path
+    export PATH="$HOME/.cargo/bin:$PATH"
+    echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> /etc/profile.d/rust.sh
+    success "Rust installed: $(cargo --version)"
+}
+
+# ---- Build Go Server ----
+build_go() {
+    info "Building Go orchestrator (simple-server)..."
+    CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" \
+        /usr/local/go/bin/go build -trimpath -ldflags="-s -w" \
+        -o /opt/simple-server/bin/server ./cmd/server
+    success "Go server binary built."
+}
+
+# ---- Build Rust Daemon ----
+build_rust() {
+    info "Building Rust sys-daemon..."
+    cd cmd/sys-daemon
+    cargo build --release 2>&1 | tail -3
+    cp target/release/sys-daemon /opt/simple-server/bin/sys-daemon
+    cd ../..
+    success "Rust sys-daemon binary built."
+}
+
+# ---- Setup Directories ----
+setup_dirs() {
+    info "Setting up /opt/simple-server..."
+    mkdir -p /opt/simple-server/{bin,images,web,data}
+    success "Directories created."
+}
+
+# ---- Deploy Web Assets ----
+deploy_web() {
+    info "Deploying web UI assets..."
+    cp -r web/. /opt/simple-server/web/
+    success "Web assets deployed."
+}
+
+# ---- Write Environment Config ----
+write_config() {
+    info "Writing default environment config..."
+    if [ ! -f /opt/simple-server/.env ]; then
+        cat > /opt/simple-server/.env <<EOF
+PORT=9090
+DB_PATH=/opt/simple-server/data/simple-server.db
+JWT_SECRET=$(LC_ALL=C tr -dc 'A-Za-z0-9!@#$%^&*' </dev/urandom | head -c 48)
+GRPC_PORT=50051
+EOF
+        success "Config written to /opt/simple-server/.env (JWT_SECRET auto-generated)."
+    else
+        warn "/opt/simple-server/.env already exists — skipping to preserve existing secrets."
+    fi
+}
+
+# ---- Install Systemd Services ----
+install_services() {
+    info "Installing systemd services..."
+
+    # Inject EnvironmentFile into service before copying
+    sed "s|ExecStart=|EnvironmentFile=/opt/simple-server/.env\nExecStart=|" \
+        deploy/simple-server.service > /etc/systemd/system/simple-server.service
+
+    cp deploy/sys-daemon.service /etc/systemd/system/sys-daemon.service
+
+    systemctl daemon-reload
+    systemctl enable simple-server sys-daemon
+    success "Systemd services installed and enabled."
+}
+
+# ---- Start Services ----
+start_services() {
+    info "Starting services..."
+    systemctl restart sys-daemon
+    sleep 1
+    systemctl restart simple-server
+    success "Services started."
+}
+
+# ---- Print Summary ----
+print_summary() {
+    LOCAL_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")
+    echo ""
+    echo -e "${GREEN}============================================================${NC}"
+    echo -e "${GREEN}   Simple-Server Installation Complete!${NC}"
+    echo -e "${GREEN}============================================================${NC}"
+    echo -e "  Dashboard:   ${CYAN}http://${LOCAL_IP}:9090${NC}"
+    echo -e "  Credentials: ${YELLOW}admin / admin${NC}  (change on first login)"
+    echo -e "  Logs:        ${CYAN}journalctl -fu simple-server${NC}"
+    echo -e "  Sys-Daemon:  ${CYAN}journalctl -fu sys-daemon${NC}"
+    echo -e "${GREEN}============================================================${NC}"
+}
+
+# ---- Main ----
+[ "$(id -u)" -ne 0 ] && die "This script must be run as root (sudo)."
+[ ! -f go.mod ] && die "Run this script from the Simple-Server source directory."
+
+detect_os
+detect_arch
+install_deps
+install_go
+install_rust
+setup_dirs
+build_go
+build_rust
+deploy_web
+write_config
+install_services
+start_services
+print_summary

@@ -1,4 +1,4 @@
-package api
+package handler
 
 import (
 	"bufio"
@@ -18,7 +18,7 @@ var upgrader = websocket.Upgrader{
 	},
 }
 
-func (api *API) handleLXCConsole(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleLXCConsole(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/lxc/")
 	parts := strings.Split(path, "/")
 	if len(parts) < 2 || parts[1] != "console" {
@@ -104,7 +104,7 @@ func (api *API) handleLXCConsole(w http.ResponseWriter, r *http.Request) {
 	ws.WriteMessage(websocket.TextMessage, []byte("\r\n[Console session ended]\r\n"))
 }
 
-func (api *API) handleVMVNC(w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleVMVNC(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/vms/")
 	parts := strings.Split(path, "/")
 	if len(parts) < 2 || parts[1] != "vnc" {

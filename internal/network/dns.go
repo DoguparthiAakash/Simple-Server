@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"pi-automation-starter/internal/store"
+	"simple-server/internal/store"
 	"strings"
 	"sync"
 )

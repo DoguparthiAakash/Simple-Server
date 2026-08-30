@@ -16,17 +16,20 @@ import (
 	"syscall"
 	"time"
 
-	"pi-automation-starter/internal/api"
-	"pi-automation-starter/internal/cluster"
-	"pi-automation-starter/internal/network"
-	"pi-automation-starter/internal/storage"
-	"pi-automation-starter/internal/store"
+	"simple-server/internal/api"
+	"simple-server/internal/api/handler"
+	"simple-server/internal/cluster"
+	"simple-server/internal/config"
+	"simple-server/internal/network"
+	"simple-server/internal/storage"
+	"simple-server/internal/store"
 )
 
 func main() {
+	cfg := config.LoadConfig()
+
 	// 1. Initialize Database
-	dbPath := "simple-server.db"
-	dbStore, err := store.NewStore(dbPath)
+	dbStore, err := store.NewStore(cfg.DBPath)
 	if err != nil {
 		log.Fatalf("failed to initialize database: %v", err)
 	}
@@ -40,7 +43,7 @@ func main() {
 	// Broadcast self
 	hostname, _ := os.Hostname()
 	go clusterMgr.StartHeartbeat(cluster.NodeInfo{
-		ID:       NewID(),
+		ID:       handler.NewID(),
 		Hostname: hostname,
 		IP:       "127.0.0.1", // In real deployment this should be local IP
 	}, func() []cluster.SDNInfo {
@@ -57,8 +60,9 @@ func main() {
 	mux := http.NewServeMux()
 	
 	// API Handlers
-	apiHandler := api.NewAPI(dbStore, clusterMgr, vsanMgr)
-	apiHandler.SetupRoutes(mux)
+	apiHandler := handler.NewAPI(dbStore, clusterMgr, vsanMgr)
+	apiRouter := api.NewRouter(cfg, apiHandler)
+	finalHandler := apiRouter.SetupRoutes(mux)
 
 	// Health check
 	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -74,17 +78,14 @@ func main() {
 		log.Println("Warning: 'web' directory not found. Static UI will not be served.")
 	}
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "9090"
-	}
+	port := cfg.Port
 
 	// 4. Ensure TLS Certificates Exist & Enable HTTPS Support
 	ensureTLSCerts("server.crt", "server.key")
 
 	srv := &http.Server{
 		Addr:         ":" + port,
-		Handler:      mux,
+		Handler:      finalHandler,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -114,8 +115,8 @@ func main() {
 	drMgr.StartWorker()
 
 	// 7. Start gRPC Control Plane
-	api.StartTracing()
-	grpcSrv := cluster.NewGRPCServer(dbStore, 50051)
+	handler.StartTracing()
+	grpcSrv := cluster.NewGRPCServer(dbStore, cfg.GRPCPort)
 	go func() {
 		if err := grpcSrv.Start(); err != nil {
 			log.Printf("gRPC Server Error: %v", err)

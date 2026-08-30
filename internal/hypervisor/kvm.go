@@ -1,14 +1,14 @@
 package hypervisor
 
 import (
-	"bytes"
+
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"pi-automation-starter/internal/store"
-	"pi-automation-starter/internal/virt"
+	"simple-server/internal/store"
+	"simple-server/internal/virt"
 	"strings"
 	"sync"
 )

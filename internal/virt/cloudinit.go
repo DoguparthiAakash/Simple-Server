@@ -5,7 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"pi-automation-starter/internal/store"
+	"simple-server/internal/store"
 )
 
 /**
@@ -49,7 +49,7 @@ func GenerateCloudInitISO(vm store.VM, tempDir string) (string, error) {
 	
 	// Use genisoimage (common on Debian) or mkisofs
 	cmd := exec.Command("genisoimage", "-output", isoPath, "-volid", "cidata", "-joliet", "-rock", configDir)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if err := cmd.Run(); err != nil {
 		// Try mkisofs as fallback
 		cmdFallback := exec.Command("mkisofs", "-output", isoPath, "-volid", "cidata", "-joliet", "-rock", configDir)
 		if outFallback, errFallback := cmdFallback.CombinedOutput(); errFallback != nil {

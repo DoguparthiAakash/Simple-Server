@@ -1,0 +1,23 @@
+[Unit]
+Description=Simple-Server Hardware Control Daemon (Rust)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/simple-server
+ExecStart=/opt/simple-server/bin/sys-daemon
+Restart=always
+RestartSec=5
+StandardOutput=syslog
+StandardError=syslog
+SyslogIdentifier=sys-daemon
+
+# Hardening
+ProtectSystem=full
+ProtectHome=yes
+NoNewPrivileges=true
+PrivateTmp=false
+
+[Install]
+WantedBy=multi-user.target

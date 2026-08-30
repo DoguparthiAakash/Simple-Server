@@ -13,5 +13,11 @@ StandardOutput=syslog
 StandardError=syslog
 SyslogIdentifier=simple-server
 
+# Hardening
+ProtectSystem=full
+ProtectHome=yes
+NoNewPrivileges=true
+PrivateTmp=true
+
 [Install]
 WantedBy=multi-user.target

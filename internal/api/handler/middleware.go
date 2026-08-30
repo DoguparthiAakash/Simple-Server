@@ -1,14 +1,12 @@
-package api
+package handler
 
 import (
-	"context"
 	"log"
 	"net/http"
 	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 )
 
 /**
@@ -20,7 +18,7 @@ import (
 
 var tracer = otel.Tracer("simple-server-api")
 
-func (api *API) observabilityMiddleware(next http.Handler) http.Handler {
+func (api *API) ObservabilityMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		

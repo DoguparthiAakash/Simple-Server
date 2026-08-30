@@ -1,11 +1,11 @@
-package api
+package handler
 
 import (
 	"encoding/json"
 	"net/http"
 )
 
-func (api *API) handleVMSnapshots(id string, w http.ResponseWriter, r *http.Request) {
+func (api *API) HandleVMSnapshots(id string, w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		snaps, err := api.kvm.ListSnapshots(id)

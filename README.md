@@ -17,39 +17,55 @@ Whether you're managing a home lab, a small business infrastructure, or deployin
 ## 🚀 Getting Started
 
 ### Prerequisites
-- A Linux-based host (for virtualization/container features)
-- Go 1.20+ (if building from source)
+- A 64-bit OS (Linux, macOS, Windows, or BSD)
+- `git` to clone the repo
 
-### Build (Cross-compile on your dev machine)
+### Quick Install
+
+| Platform | Command |
+|---|---|
+| **Linux** (Debian/Ubuntu/Fedora/Arch) | `sudo bash install.sh` |
+| **macOS** (Monterey 12+) | `sudo bash install-mac.sh` |
+| **Windows** (Win10/11, PowerShell) | `powershell -ExecutionPolicy Bypass -File install.ps1` |
+| **FreeBSD** | `sudo sh install-bsd.sh` |
+| **OpenBSD** | `sudo sh install-bsd.sh` |
+| **NetBSD** | `sudo sh install-bsd.sh` |
+
+> **Run from the source directory.** The installer auto-detects your OS, installs Go + Rust, builds both binaries, and registers them as a background service.
+
+### Build
+
 ```bash
+# Build the Go orchestrator
 make build
-```
-This produces the `./server` binary. Simply copy the `server` file (and the `scripts/` or `deploy/` folders if needed) to your target machine.
 
-### Run
+# Build the Rust sys-daemon
+make build-daemon
+```
+
+### Run (Manual)
 ```bash
 ./server
 # or run on a custom port
 PORT=9090 ./server
 ```
 
-Once running, simply navigate to `http://<your-server-ip>:9090` in your web browser to access the sleek management dashboard.
+Once running, navigate to `http://<your-server-ip>:9090` in your web browser.
 
 ## 📦 Architecture
 
-- **Backend**: Go (Golang) standard library HTTP server. Highly concurrent and memory-efficient.
-- **Automation & Scripts**: Extendable task runner located in `internal/tasks/` and executed via `scripts/`.
-- **Safety**: No dynamic shell execution from user input. All tasks and scripts must be explicitly registered and whitelisted.
+- **Go (Golang) Orchestrator**: The central brain. Highly concurrent, handles the REST API, Authentication, and Cluster Management.
+- **Rust `sys-daemon`**: High-performance, low-level hardware daemon utilizing Assembly for deep hardware telemetry (RDTSC) and control.
+- **Web UI**: Modern, responsive dark glassmorphism design optimized for all devices (Desktop, Tablet, Mobile/IoT).
 
 ## 🛠️ Customization & Extensibility
 
-- **Add New Tasks**: Register new automation or management tasks in `internal/tasks/tasks.go`.
 - **System Service**: Easily enable Simple-Server on boot using the included `deploy/` systemd templates.
   
 ```bash
-sudo cp deploy/simple-server.service /etc/systemd/system/
-sudo systemctl daemon-reload
+sudo make install
 sudo systemctl enable --now simple-server
+sudo systemctl enable --now sys-daemon
 ```
 
 ## 🤝 Contributing

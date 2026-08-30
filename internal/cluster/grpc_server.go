@@ -1,15 +1,15 @@
 package cluster
 
 import (
-	"context"
+
 	"fmt"
 	"log"
 	"net"
 	"sync"
 	"time"
 
-	"pi-automation-starter/internal/cluster/health"
-	"pi-automation-starter/internal/store"
+	"simple-server/internal/cluster/health"
+	"simple-server/internal/store"
 )
 
 /**
@@ -102,7 +102,7 @@ func (s *GRPCServer) HandleHeartbeat(hb health.Heartbeat) {
 // ManageResource triggers a remote action on a node
 func (s *GRPCServer) RemoteAction(nodeID string, action health.ResourceAction) (health.ActionResponse, error) {
 	s.mu.RLock()
-	session, ok := s.nodes[nodeID]
+	_, ok := s.nodes[nodeID]
 	s.mu.RUnlock()
 
 	if !ok {

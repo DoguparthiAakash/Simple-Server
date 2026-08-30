@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"pi-automation-starter/internal/store"
+	"simple-server/internal/store"
 )
 
 type LXCManager struct {

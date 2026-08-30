@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"pi-automation-starter/internal/store"
+	"simple-server/internal/store"
 	"sync"
 
 	"golang.org/x/crypto/acme/autocert"
@@ -84,7 +84,7 @@ func (ic *IngressController) resolveTargetIP(targetType, id string) (string, err
 	// or use a discovery mechanism. For the MVP, we assume VMs are reachable on bridge.
 
 	if targetType == "vm" {
-		vm, err := ic.db.GetVM(id)
+		_, err := ic.db.GetVM(id)
 		if err != nil {
 			return "", err
 		}
