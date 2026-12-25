@@ -5,6 +5,7 @@ import (
 	"simple-server/internal/api/handler"
 	"simple-server/internal/auth"
 	"simple-server/internal/config"
+	"simple-server/internal/modstore"
 )
 
 type Router struct {
@@ -48,6 +49,12 @@ func (rt *Router) SetupRoutes(mux *http.ServeMux) http.Handler {
 	mux.HandleFunc("/api/v1/namespaces/", auth.RequireAuth(rt.cfg, rt.api.HandleNamespaceUsage))
 	mux.HandleFunc("/api/v1/network/vpcs", auth.RequireAuth(rt.cfg, rt.api.HandleVPCs))
 	mux.HandleFunc("/api/v1/metrics/stream", auth.RequireAuth(rt.cfg, rt.api.HandleMetricsStream))
+
+	// Module Store: list, install, remove, status. Backed by modstore/ in the
+	// repo (or /etc/simple-server after `make install`).
+	store := modstore.New()
+	mux.HandleFunc("/api/v1/store", auth.RequireAuth(rt.cfg, modstore.HandleList(store)))
+	mux.HandleFunc("/api/v1/store/", auth.RequireAuth(rt.cfg, modstore.HandleAction(store)))
 
 	// Wrap entire router with Observability
 	return rt.api.ObservabilityMiddleware(mux)

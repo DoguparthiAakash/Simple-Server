@@ -1,0 +1,14 @@
+{
+  "modules": [
+    {
+      "name": "nginx",
+      "description": "Static file server / reverse proxy front-end for Simple-Server",
+      "version": "1.24"
+    },
+    {
+      "name": "wireguard",
+      "description": "WireGuard VPN for secure remote access to this node",
+      "version": "1.0"
+    }
+  ]
+}
