@@ -1,0 +1,26 @@
+# Simple-Server web UI (C + Mongoose) — systemd unit
+[Unit]
+Description=Simple-Server lightweight web UI (C/Mongoose)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=simpleserver
+Group=simpleserver
+WorkingDirectory=/opt/simple-server
+ExecStart=/opt/simple-server/webui -l http://0.0.0.0:8080 -d /opt/simple-server/modstore -w /opt/simple-server/ui-c/www
+Restart=always
+RestartSec=5
+
+# Mongoose + one static page: a few hundred KB is normal, 16 MB is plenty.
+MemoryMax=16M
+MemoryHigh=12M
+CPUWeight=40
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

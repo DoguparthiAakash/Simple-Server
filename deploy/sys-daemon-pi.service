@@ -1,0 +1,26 @@
+# Simple-Server Rust sys-daemon — tuned for Raspberry Pi Zero 2 W.
+[Unit]
+Description=Simple-Server sys-daemon (hardware telemetry, Pi Zero 2 W profile)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=simpleserver
+Group=simpleserver
+ExecStart=/opt/simple-server/sys-daemon
+Restart=always
+RestartSec=5
+
+# The sys-daemon is a lean Rust binary; 48 MB is a generous ceiling.
+MemoryMax=48M
+MemoryHigh=40M
+CPUWeight=60
+OOMScoreAdjust=500
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

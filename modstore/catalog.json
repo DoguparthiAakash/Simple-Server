@@ -6,9 +6,79 @@
       "version": "1.24"
     },
     {
+      "name": "samba",
+      "description": "Disc server: share disks and folders over SMB/CIFS to Windows, macOS and Linux clients",
+      "version": "4.17"
+    },
+    {
+      "name": "nfs-server",
+      "description": "Disc server: share disks over NFS for fast Unix-to-Unix file access",
+      "version": "2.6"
+    },
+    {
+      "name": "transmission",
+      "description": "NAS downloader: headless BitTorrent client with a web interface, memory-capped for the Pi",
+      "version": "3.00"
+    },
+    {
+      "name": "minidlna",
+      "description": "Media server: lightweight DLNA/UPnP streaming to smart TVs and players",
+      "version": "1.3"
+    },
+    {
+      "name": "jellyfin",
+      "description": "Media server: full streaming backend with web UI and transcoding settings",
+      "version": "10.8"
+    },
+    {
+      "name": "pihole",
+      "description": "Network-wide ad blocking + local DNS server for the whole LAN (Pi-perfect)",
+      "version": "5.x"
+    },
+    {
+      "name": "postgresql",
+      "description": "SQL database service for other apps and the Simple-Server API backends",
+      "version": "15"
+    },
+    {
+      "name": "kiwix",
+      "description": "Office/knowledge: offline Wikipedia and document library server (ZIM archives)",
+      "version": "3.5"
+    },
+    {
+      "name": "nextcloud",
+      "description": "Office/collab: self-hosted cloud storage, calendar, contacts and document editing",
+      "version": "28"
+    },
+    {
+      "name": "cuberite",
+      "description": "Game server: lightweight Minecraft server written in C++, runs well on the Pi Zero 2 W",
+      "version": "5.x"
+    },
+    {
+      "name": "minetest",
+      "description": "Game server: Minetest (open-source voxel game) server for LAN play",
+      "version": "5.6"
+    },
+    {
       "name": "wireguard",
       "description": "WireGuard VPN for secure remote access to this node",
       "version": "1.0"
+    },
+    {
+      "name": "fail2ban",
+      "description": "SSH brute-force protection: bans hosts that repeatedly fail login",
+      "version": "1.0"
+    },
+    {
+      "name": "mosquitto",
+      "description": "Lightweight MQTT broker for IoT sensors and home automation",
+      "version": "2.0"
+    },
+    {
+      "name": "syncthing",
+      "description": "Continuous file sync between devices, memory-capped for the Pi",
+      "version": "1.27"
     }
   ]
 }
