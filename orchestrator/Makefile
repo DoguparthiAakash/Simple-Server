@@ -11,6 +11,8 @@ MG_DIR    := ../ui-c
 MG_SRC    := $(MG_DIR)/mongoose.c $(MG_DIR)/mongoose.h
 MONGOOSE_URL := https://raw.githubusercontent.com/cesanta/mongoose/$(MG_VERSION)/mongoose
 
+.DEFAULT_GOAL := orchestrator
+
 $(MG_SRC):
 	@echo "downloading Mongoose $(MG_VERSION) amalgamated source..."
 	wget -q $(MONGOOSE_URL).c -O $(MG_DIR)/mongoose.c
