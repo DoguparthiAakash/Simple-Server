@@ -29,6 +29,7 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -572,10 +573,30 @@ static void sse_tick(void *arg) {
 
 /* ---------------- module store -------------------------------------------- */
 
-/* Run "bash <base>/modules/<name>/<script>" with a 5-minute timeout,
+/* Wait for a module script child, sleeping in 1 s steps; SIGKILL after
+   timeout_s (Go exec.CommandContext). status.sh gets a short budget so the
+   single-threaded event loop is never blocked for minutes by a slow dpkg
+   query; install/remove keep the full 5 minutes. */
+static int wait_module_child(pid_t pid, int timeout_s, char *out, size_t outsz) {
+  for (int i = 0; i < timeout_s; i++) {
+    int status;
+    pid_t w = waitpid(pid, &status, WNOHANG);
+    if (w == pid) return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+    sleep(1);
+  }
+  kill(pid, SIGKILL);
+  waitpid(pid, NULL, 0);
+  snprintf(out, outsz, "timed out after %ds", timeout_s);
+  return -1;
+}
+
+#define STATUS_TIMEOUT 15   /* seconds for status.sh */
+#define ACTION_TIMEOUT 300  /* seconds for install.sh / remove.sh */
+
+/* Run "bash <base>/modules/<name>/<script>" with a timeout,
    capture combined output. Serialized: single-threaded event loop. */
-static int run_module_script(const char *name, const char *script,
-                             char *out, size_t outsz) {
+static int run_module_script_t(const char *name, const char *script,
+                               int timeout_s, char *out, size_t outsz) {
   if (name[0] == '\0' || strlen(name) > 64 ||
       strchr(name, '/') || strchr(name, '\\') || strchr(name, '.') ||
       strchr(name, ' ') || name[0] == '$') {
@@ -601,24 +622,31 @@ static int run_module_script(const char *name, const char *script,
     _exit(127);
   }
   close(outp[1]);
+  /* Deadline-bounded read: poll() so a hung script cannot block the
+     single-threaded event loop forever (the old plain read() could). */
+  long deadline = now_unix() + timeout_s;
   size_t n = 0;
-  ssize_t r;
-  while (n < outsz - 1 && (r = read(outp[0], out + n, outsz - 1 - n)) > 0) n += (size_t) r;
+  for (;;) {
+    int left = (int) (deadline - now_unix());
+    if (left <= 0) break;
+    struct pollfd pfd = {.fd = outp[0], .events = POLLIN};
+    int pr = poll(&pfd, 1, left * 1000);
+    if (pr <= 0) break;                 /* timeout or poll error */
+    ssize_t r = read(outp[0], out + n, outsz - 1 - n);
+    if (r <= 0) break;                  /* EOF (child exited) or error */
+    n += (size_t) r;
+  }
   close(outp[0]);
   out[n] = '\0';
   /* Trim trailing whitespace (Go used strings.TrimSpace). */
   while (n > 0 && (out[n-1] == '\n' || out[n-1] == ' ' || out[n-1] == '\t' || out[n-1] == '\r')) out[--n] = '\0';
-  /* 5-minute timeout, then SIGKILL (Go exec.CommandContext). */
-  for (int i = 0; i < 300; i++) {
-    int status;
-    pid_t w = waitpid(pid, &status, WNOHANG);
-    if (w == pid) return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
-    sleep(1);
-  }
-  kill(pid, SIGKILL);
-  waitpid(pid, NULL, 0);
-  snprintf(out, outsz, "timed out after 5m");
-  return -1;
+  return wait_module_child(pid, timeout_s, out, outsz);
+}
+
+/* Status checks default to the short budget. */
+static int run_module_script(const char *name, const char *script,
+                             char *out, size_t outsz) {
+  return run_module_script_t(name, script, STATUS_TIMEOUT, out, outsz);
 }
 
 /* ---------------- HTTP helpers -------------------------------------------- */
@@ -636,6 +664,18 @@ static void reply_err(struct mg_connection *c, int code, const char *msg) {
 /* Empty resource family, until the engines are wired in (same JSON shape). */
 static void reply_resource_list(struct mg_connection *c, const char *kind) {
   reply_json(c, 200, mg_mprintf("{\"kind\":\"%s\",\"items\":[],\"count\":0}\n", kind));
+}
+
+/* ---------------- module store reply cache -------------------------------- */
+
+#define STORE_TTL 60 /* seconds a /api/v1/store reply stays valid */
+static char *s_store_cache = NULL;
+static long s_store_cache_at = -999;
+
+static void store_invalidate(void) {
+  free(s_store_cache);
+  s_store_cache = NULL;
+  s_store_cache_at = -999;
 }
 
 /* ---------------- real storage data (statvfs + /proc/mounts) --------------- */
@@ -995,6 +1035,13 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
   /* --- module store --------------------------------------------------------- */
   else if (strcmp(uri, "/api/v1/store") == 0) {
     if (!auth_guard(c, hm)) { status = 401; }
+    /* Cached: building the reply runs one status.sh per module (16 fork+bash
+       shells). Cache for STORE_TTL seconds so a Pi Zero 2 W does not fork
+       16 shells on every dashboard refresh; invalidated on install/remove. */
+    else if (s_store_cache != NULL &&
+             now_unix() - s_store_cache_at < STORE_TTL) {
+      reply_json(c, 200, s_store_cache);
+    }
     else {
       char catpath[512];
       snprintf(catpath, sizeof(catpath), "%s/catalog.json", cfg.base_dir);
@@ -1030,8 +1077,10 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
                                      rc == 0 ? "true" : "false", esc);
           }
           snprintf(big + off, cap - off, "]}\n");
-          reply_json(c, 200, big);
-          free(big);
+          store_invalidate();
+          s_store_cache = big; /* keep the reply as the fresh cache entry */
+          s_store_cache_at = now_unix();
+          reply_json(c, 200, s_store_cache);
         } else {
           status = 500;
           reply_err(c, 500, "out of memory");
@@ -1069,8 +1118,10 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
                  name, rc == 0 ? "true" : "false", esc);
         reply_json(c, 200, big);
       } else if (strcmp(action, "install") == 0 || strcmp(action, "remove") == 0) {
-        int rc = run_module_script(name, strcmp(action, "install") == 0 ? "install.sh" : "remove.sh",
-                                   out, sizeof(out));
+        int rc = run_module_script_t(name,
+                                     strcmp(action, "install") == 0 ? "install.sh" : "remove.sh",
+                                     ACTION_TIMEOUT, out, sizeof(out));
+        store_invalidate(); /* installed state changed — drop the cache */
         char esc[8300];
         json_escape(out, esc, sizeof(esc));
         if (rc == 0) {

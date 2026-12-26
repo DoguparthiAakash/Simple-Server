@@ -234,6 +234,24 @@ static void store_json(char *buf, size_t bufsz) {
   free(cat);
 }
 
+/* Cached store reply: building it runs one status.sh per module (16 fork+bash
+   shells), too heavy to repeat on every dashboard refresh on a Pi Zero 2 W.
+   Cache the JSON for STORE_TTL seconds; invalidate after install/remove. */
+#define STORE_TTL 30
+static char s_store_cache[8192];
+static long s_store_cache_at = -999;
+
+static void store_invalidate(void) { s_store_cache_at = -999; }
+
+static void store_json_cached(char *buf, size_t bufsz) {
+  long now = (long) time(NULL);
+  if (now - s_store_cache_at >= STORE_TTL) {
+    store_json(s_store_cache, sizeof(s_store_cache));
+    s_store_cache_at = now;
+  }
+  snprintf(buf, bufsz, "%s", s_store_cache);
+}
+
 /* True when fstype is a real disk filesystem (skip procfs, tmpfs, ...). */
 static int real_fs(const char *type) {
   static const char *virt[] = {"proc", "procfs", "sysfs", "tmpfs", "devtmpfs",
@@ -365,7 +383,7 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
     network_json(buf, sizeof(buf));
     mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", buf);
   } else if (mg_match(hm->uri, mg_str("/api/store"), NULL)) {
-    store_json(buf, sizeof(buf));
+    store_json_cached(buf, sizeof(buf));
     mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", buf);
   } else if (mg_match(hm->uri, mg_str("/api/store/#"), NULL)) {
     /* /api/store/<name>[/install|/remove|/status] */
@@ -385,6 +403,7 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
     if (strcmp(action, "install") == 0 || strcmp(action, "remove") == 0) {
       const char *script = strcmp(action, "install") == 0 ? "install.sh" : "remove.sh";
       int rc = run_module_script(name, script, buf, sizeof(buf));
+      store_invalidate(); /* installed state changed — drop the cache */
       char esc[8300];
       json_escape(buf, esc, sizeof(esc));
       mg_http_reply(c, rc == 0 ? 200 : 500,
