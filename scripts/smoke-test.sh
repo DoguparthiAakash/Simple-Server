@@ -36,11 +36,13 @@ check "hardware"             200 "$ORCH_URL/api/v1/hardware"
 check "metrics history"      200 "$ORCH_URL/api/v1/metrics/history"
 check "storage"              200 "$ORCH_URL/api/v1/storage"
 check "network"              200 "$ORCH_URL/api/v1/network"
+check "processes"            200 "$ORCH_URL/api/v1/processes"
 check "module store"         200 "$ORCH_URL/api/v1/store"
 check "resource list (dev)"  200 "$ORCH_URL/api/v1/vms"
 check "unknown route 404"    404 "$ORCH_URL/api/v1/does-not-exist"
 json_has "ping body"         "$ORCH_URL/api/v1/ping" '"pong"'
 json_has "history shape"     "$ORCH_URL/api/v1/metrics/history" '"samples"'
+json_has "processes shape"   "$ORCH_URL/api/v1/processes" '"items"'
 
 echo "== web UI ($UI_URL) =="
 check "static page"     200 "$UI_URL/"
@@ -48,8 +50,10 @@ check "status"          200 "$UI_URL/api/status"
 check "history"         200 "$UI_URL/api/history"
 check "storage"         200 "$UI_URL/api/storage"
 check "network"         200 "$UI_URL/api/network"
+check "processes"       200 "$UI_URL/api/processes"
 check "store"           200 "$UI_URL/api/store"
 json_has "status body"  "$UI_URL/api/status" '"mem_used_pct"'
+json_has "processes body" "$UI_URL/api/processes" '"rss_kb"'
 
 echo "== login rate limiter (orchestrator) =="
 # 5 failed logins must turn into HTTP 429 on the next attempt.

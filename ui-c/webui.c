@@ -12,6 +12,7 @@
  *   GET /api/history   -> one hour of sampled metrics (in-memory ring buffer)
  *   GET /api/storage   -> mounted disk filesystems with sizes/usage (statvfs)
  *   GET /api/network   -> interfaces with IP, state, RX counters (getifaddrs)
+ *   GET /api/processes -> top processes by memory, with CPU % (from /proc)
  *   GET /api/store     -> module catalog + installed state
  *   POST /api/store/{name}/{install|remove} -> runs the module script
  *
@@ -22,6 +23,7 @@
  * Compatible with Mongoose 7.x (tested against 7.14).
  */
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -365,6 +367,109 @@ static void network_json(char *buf, size_t bufsz) {
   snprintf(buf + off, bufsz - off, "],\"count\":%d}", count);
 }
 
+/* GET /api/processes: top processes by RSS with a CPU-% estimate. Reads
+   /proc/<pid>/stat directly — no fork, no ps(1), cheap on a Pi Zero 2 W. */
+#define P_MAX 256
+struct pinfo { long long ticks, rss_kb; double cpu_pct; int pid; char name[44]; };
+static struct pinfo s_pprev[P_MAX];
+static int s_pprev_n;
+static long long s_ptotal_prev = -1;
+static long s_ptime_prev = 0;
+
+static int pinfo_by_rss(const void *a, const void *b) {
+  long long ra = ((const struct pinfo *) a)->rss_kb;
+  long long rb = ((const struct pinfo *) b)->rss_kb;
+  return rb > ra ? 1 : rb < ra ? -1 : 0;
+}
+
+static long long cpu_total(void) {
+  FILE *f = fopen("/proc/stat", "r");
+  if (f == NULL) return -1;
+  long long total = 0, v;
+  int ch = fgetc(f);
+  if (ch == 'c') while (fscanf(f, "%lld", &v) == 1) total += v;
+  fclose(f);
+  return total;
+}
+
+static void processes_json(char *buf, size_t bufsz) {
+  static struct pinfo cur[P_MAX];
+  int n = 0;
+  long page = 1;
+#ifdef _SC_PAGESIZE
+  page = sysconf(_SC_PAGESIZE);
+#endif
+  long long total_now = cpu_total();
+  long now = time(NULL);
+  long dt = s_ptime_prev > 0 ? now - s_ptime_prev : 0;
+  long long dtotal = (s_ptotal_prev >= 0 && total_now > s_ptotal_prev)
+                         ? total_now - s_ptotal_prev : 0;
+  double scale = (dtotal > 0 && dt > 0) ? (double) dtotal / dt / 100.0 : 0.0;
+
+  DIR *d = opendir("/proc");
+  if (d != NULL) {
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL && n < P_MAX) {
+      char *end;
+      long pid = strtol(e->d_name, &end, 10);
+      if (*end != '\0' || pid <= 0) continue;
+      char path[64];
+      snprintf(path, sizeof(path), "/proc/%ld/stat", pid);
+      FILE *f = fopen(path, "r");
+      if (f == NULL) continue;
+      char line[1024];
+      if (fgets(line, sizeof(line), f) == NULL) { fclose(f); continue; }
+      fclose(f);
+      char *lp = strchr(line, '(');
+      char *rp = strrchr(line, ')');
+      if (lp == NULL || rp == NULL || rp <= lp) continue;
+      *rp = '\0';
+      struct pinfo *p = &cur[n];
+      snprintf(p->name, sizeof(p->name), "%s", lp + 1);
+      long long ut = 0, st = 0, rss = 0;
+      if (sscanf(rp + 2,
+                 "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u"
+                 "%lld %lld %*d %*d %*d %*d %*d %*u %*u %*u %lld",
+                 &ut, &st, &rss) != 3)
+        continue;
+      p->pid = (int) pid;
+      p->ticks = ut + st;
+      p->rss_kb = rss * page / 1024;
+      p->cpu_pct = 0.0;
+      for (int i = 0; i < s_pprev_n; i++)
+        if (s_pprev[i].pid == p->pid) {
+          long long dd = p->ticks - s_pprev[i].ticks;
+          p->cpu_pct = (scale > 0.0 && dd > 0) ? (double) dd / scale : 0.0;
+          if (p->cpu_pct > 400.0) p->cpu_pct = 400.0;
+          break;
+        }
+      n++;
+    }
+    closedir(d);
+  }
+
+  if (n > 1) qsort(cur, (size_t) n, sizeof(cur[0]), pinfo_by_rss);
+
+  size_t off = 0;
+  int count = 0;
+  off += (size_t) snprintf(buf + off, bufsz - off,
+                           "{\"kind\":\"processes\",\"items\":[");
+  for (int i = 0; i < n && i < 24 && off < bufsz - 384; i++) {
+    off += (size_t) snprintf(buf + off, bufsz - off,
+                             "%s{\"pid\":%d,\"name\":\"%s\",\"rss_kb\":%lld,"
+                             "\"cpu_pct\":%.1f}",
+                             count ? "," : "", cur[i].pid, cur[i].name,
+                             cur[i].rss_kb, cur[i].cpu_pct);
+    count++;
+  }
+  snprintf(buf + off, bufsz - off, "],\"count\":%d}", count);
+
+  memcpy(s_pprev, cur, sizeof(cur[0]) * (size_t) n);
+  s_pprev_n = n;
+  s_ptotal_prev = total_now;
+  s_ptime_prev = now;
+}
+
 static void fn(struct mg_connection *c, int ev, void *ev_data) {
   if (ev != MG_EV_HTTP_MSG) return;
   struct mg_http_message *hm = (struct mg_http_message *) ev_data;
@@ -381,6 +486,9 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
     mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", buf);
   } else if (mg_match(hm->uri, mg_str("/api/network"), NULL)) {
     network_json(buf, sizeof(buf));
+    mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", buf);
+  } else if (mg_match(hm->uri, mg_str("/api/processes"), NULL)) {
+    processes_json(buf, sizeof(buf));
     mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", buf);
   } else if (mg_match(hm->uri, mg_str("/api/store"), NULL)) {
     store_json_cached(buf, sizeof(buf));

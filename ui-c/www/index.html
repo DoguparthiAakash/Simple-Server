@@ -45,6 +45,11 @@ pre{font-size:.7rem;color:var(--dim);white-space:pre-wrap;margin-top:6px}
   <div id="net">loading...</div>
 </div>
 <div class="card">
+  <strong>processes</strong>
+  <div class="muted">top memory consumers with cpu % — live from /proc</div>
+  <div id="proc">loading...</div>
+</div>
+<div class="card">
   <strong>module store</strong>
   <div class="muted">install and remove optional services on this node</div>
   <div id="mods">loading catalog...</div>
@@ -127,14 +132,25 @@ async function network(){
       </div>`).join('')||'<span class="muted">no interfaces</span>';
   }catch(e){document.getElementById('net').textContent='network unavailable'}
 }
+async function processes(){
+  try{
+    const d=await j('/api/processes');
+    document.getElementById('proc').innerHTML=(d.items||[]).map(p=>`
+      <div class="mod">
+        <div>${p.pid} ${esc(p.name)}
+        <span class="muted">${kb(p.rss_kb)} rss</span></div>
+        <span class="muted">${p.cpu_pct.toFixed(1)}%</span>
+      </div>`).join('')||'<span class="muted">no processes</span>';
+  }catch(e){document.getElementById('proc').textContent='processes unavailable'}
+}
 async function act(name,action){
   const d=await j('/api/store/'+name+'/'+action,{method:'POST'});
   document.getElementById('out').hidden=false;
   document.getElementById('olog').textContent=d.output||d.error||'done';
   await Promise.all([status(),store()]);
 }
-status();store();history();storage();network();
-setInterval(status,10000);setInterval(history,10000);setInterval(storage,30000);setInterval(network,30000);
+status();store();history();storage();network();processes();
+setInterval(status,10000);setInterval(history,10000);setInterval(storage,30000);setInterval(network,30000);setInterval(processes,10000);
 </script>
 </body>
 </html>
