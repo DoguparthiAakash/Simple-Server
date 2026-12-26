@@ -10,18 +10,26 @@
  *   GET /              -> ./www/index.html (static)
  *   GET /api/status    -> memory, load, uptime, SoC temperature read from /proc
  *   GET /api/history   -> one hour of sampled metrics (in-memory ring buffer)
+ *   GET /api/storage   -> mounted disk filesystems with sizes/usage (statvfs)
+ *   GET /api/network   -> interfaces with IP, state, RX counters (getifaddrs)
  *   GET /api/store     -> module catalog + installed state
  *   POST /api/store/{name}/{install|remove} -> runs the module script
  *
- * The store re-uses the exact same catalog and scripts as the C orchestrator
+ * The store re-uses the exact same catalog and scripts as the Go backend
  * (modstore/ directory), so either backend can drive the same modules.
  *
  * Build: see Makefile (fetches the Mongoose amalgamated source once).
  * Compatible with Mongoose 7.x (tested against 7.14).
  */
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
+#include <sys/statvfs.h>
 #include <time.h>
 
 #include "mongoose.h"
@@ -226,6 +234,119 @@ static void store_json(char *buf, size_t bufsz) {
   free(cat);
 }
 
+/* True when fstype is a real disk filesystem (skip procfs, tmpfs, ...). */
+static int real_fs(const char *type) {
+  static const char *virt[] = {"proc", "procfs", "sysfs", "tmpfs", "devtmpfs",
+                               "devpts", "squashfs", "cgroup", "cgroup2", "pstore",
+                               "debugfs", "tracefs", "bpf", "securityfs", "configfs",
+                               "fusectl", "mqueue", "hugetlbfs", "ramfs", "overlay",
+                               "nsfs", "autofs", "binfmt_misc", "efivarfs", NULL};
+  for (int i = 0; virt[i]; i++)
+    if (strcmp(type, virt[i]) == 0) return 0;
+  return 1;
+}
+
+/* GET /api/storage: mounted disk filesystems with sizes and usage. */
+static void storage_json(char *buf, size_t bufsz) {
+  size_t off = 0;
+  int count = 0;
+  off += snprintf(buf + off, bufsz - off, "{\"items\":[");
+#ifdef __linux__
+  FILE *m = fopen("/proc/mounts", "r");
+  if (m != NULL) {
+    char dev[128], path[256], type[64], opts[256];
+    while (fscanf(m, "%127s %255s %63s %255s", dev, path, type, opts) == 4) {
+      int ch;
+      while ((ch = fgetc(m)) != '\n' && ch != EOF) {}
+      if (!real_fs(type)) continue;
+      struct statvfs st;
+      if (statvfs(path, &st) != 0) continue;
+      unsigned long long total = (unsigned long long) st.f_blocks * st.f_frsize;
+      unsigned long long avail = (unsigned long long) st.f_bavail * st.f_frsize;
+      off += (size_t) snprintf(buf + off, bufsz - off,
+                               "%s{\"device\":\"%s\",\"mount\":\"%s\",\"type\":\"%s\","
+                               "\"total_kb\":%llu,\"used_kb\":%llu,\"free_kb\":%llu,"
+                               "\"used_pct\":%u}",
+                               count ? "," : "", dev, path, type, total >> 10,
+                               (total - avail) >> 10, avail >> 10,
+                               total > 0 ? (unsigned) ((total - avail) * 100 / total) : 0);
+      count++;
+      if (off >= bufsz - 512) break;
+    }
+    fclose(m);
+  }
+#else
+  struct statvfs st;
+  if (statvfs("/", &st) == 0) {
+    unsigned long long total = (unsigned long long) st.f_blocks * st.f_frsize;
+    unsigned long long avail = (unsigned long long) st.f_bavail * st.f_frsize;
+    off += (size_t) snprintf(buf + off, bufsz - off,
+                             "{\"device\":\"/\",\"mount\":\"/\",\"type\":\"rootfs\","
+                             "\"total_kb\":%llu,\"used_kb\":%llu,\"free_kb\":%llu,"
+                             "\"used_pct\":%u}",
+                             total >> 10, (total - avail) >> 10, avail >> 10,
+                             (unsigned) ((total - avail) * 100 / total));
+    count = 1;
+  }
+#endif
+  snprintf(buf + off, bufsz - off, "],\"count\":%d}", count);
+}
+
+/* RX bytes per interface from /proc/net/dev. */
+static long long iface_rx(const char *name) {
+  FILE *f = fopen("/proc/net/dev", "r");
+  if (f == NULL) return -1;
+  char line[512];
+  long long rx = -1;
+  while (fgets(line, sizeof(line), f)) {
+    char *colon = strchr(line, ':');
+    if (colon == NULL) continue;
+    *colon = '\0';
+    char *p = line;
+    while (*p == ' ') p++;
+    if (strcmp(p, name) == 0) { rx = atoll(colon + 1); break; }
+  }
+  fclose(f);
+  return rx;
+}
+
+/* GET /api/network: interfaces with IP, state and RX counters. */
+static void network_json(char *buf, size_t bufsz) {
+  struct ifaddrs *ifa = NULL, *it;
+  if (getifaddrs(&ifa) != 0) {
+    snprintf(buf, bufsz, "{\"items\":[],\"count\":0,\"error\":\"getifaddrs failed\"}");
+    return;
+  }
+  size_t off = 0;
+  int count = 0;
+  off += snprintf(buf + off, bufsz - off, "{\"items\":[");
+  for (it = ifa; it != NULL && off < bufsz - 512; it = it->ifa_next) {
+    if (it->ifa_addr == NULL || it->ifa_name == NULL) continue;
+    int fam = it->ifa_addr->sa_family;
+    if (fam != AF_INET && fam != AF_INET6) continue;
+    char ip[64] = "";
+    if (fam == AF_INET) {
+      struct sockaddr_in *a = (struct sockaddr_in *) it->ifa_addr;
+      inet_ntop(AF_INET, &a->sin_addr, ip, sizeof(ip));
+    } else {
+      struct sockaddr_in6 *a = (struct sockaddr_in6 *) it->ifa_addr;
+      inet_ntop(AF_INET6, &a->sin6_addr, ip, sizeof(ip));
+      if (strncmp(ip, "fe80", 4) == 0) continue; /* skip link-local v6 noise */
+    }
+    int up = (it->ifa_flags & IFF_UP) ? 1 : 0;
+    off += (size_t) snprintf(buf + off, bufsz - off,
+                             "%s{\"name\":\"%s\",\"ip\":\"%s\",\"family\":\"%s\","
+                             "\"up\":%s,\"rx_bytes\":%lld}",
+                             count ? "," : "", it->ifa_name, ip,
+                             fam == AF_INET ? "ipv4" : "ipv6",
+                             up ? "true" : "false",
+                             fam == AF_INET ? iface_rx(it->ifa_name) : -1);
+    count++;
+  }
+  freeifaddrs(ifa);
+  snprintf(buf + off, bufsz - off, "],\"count\":%d}", count);
+}
+
 static void fn(struct mg_connection *c, int ev, void *ev_data) {
   if (ev != MG_EV_HTTP_MSG) return;
   struct mg_http_message *hm = (struct mg_http_message *) ev_data;
@@ -236,6 +357,12 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
     mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", buf);
   } else if (mg_match(hm->uri, mg_str("/api/history"), NULL)) {
     history_json(buf, sizeof(buf));
+    mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", buf);
+  } else if (mg_match(hm->uri, mg_str("/api/storage"), NULL)) {
+    storage_json(buf, sizeof(buf));
+    mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", buf);
+  } else if (mg_match(hm->uri, mg_str("/api/network"), NULL)) {
+    network_json(buf, sizeof(buf));
     mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", buf);
   } else if (mg_match(hm->uri, mg_str("/api/store"), NULL)) {
     store_json(buf, sizeof(buf));

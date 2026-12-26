@@ -20,7 +20,7 @@
  * base64url(hmac)), simple_server_session cookie or Bearer header, raw
  * admin token accepted. Same token format as the Go version.
  *
- * Build: see Makefile (downloads the Mongoose 7.x amalgamated source).
+ * Build: see Makefile (reuses the Mongoose source vendored in ui-c).
  * Compatible with Mongoose 7.x (tested against 7.14).
  */
 #include <arpa/inet.h>
@@ -316,6 +316,8 @@ static void db_bootstrap(void) {
   }
   free(data);
 }
+
+static void db_save(void);
 
 static int db_check(const char *name, const char *pass) {
   for (int i = 0; i < s_nusers; i++) {
@@ -763,6 +765,66 @@ static void network_json(char *buf, size_t bufsz) {
   snprintf(buf + off, bufsz - off, "],\"count\":%d}\n", count);
 }
 
+/* ---------------- login rate limiting (brute-force protection) ------------- */
+/* Fixed-window per-IP limiter: RL_FAILS failed logins within RL_WINDOW
+   seconds block new attempts from that address (typical PuTTY/SSH-style
+   bots hit /api/v1/auth/login within seconds). In-memory, no lock file. */
+#define RL_MAX 32      /* tracked client addresses */
+#define RL_FAILS 5     /* allowed failures per window */
+#define RL_WINDOW 60   /* window length in seconds */
+
+static struct { char ip[48]; int fails; long window_start; } s_rl[RL_MAX];
+static int s_rl_n;
+
+static int login_blocked(const char *ip) {
+  long now = now_unix();
+  for (int i = 0; i < s_rl_n; i++)
+    if (strcmp(s_rl[i].ip, ip) == 0 &&
+        now - s_rl[i].window_start < RL_WINDOW &&
+        s_rl[i].fails >= RL_FAILS)
+      return 1;
+  return 0;
+}
+
+static void login_fail(const char *ip) {
+  long now = now_unix();
+  for (int i = 0; i < s_rl_n; i++)
+    if (strcmp(s_rl[i].ip, ip) == 0) {
+      if (now - s_rl[i].window_start >= RL_WINDOW) {
+        s_rl[i].fails = 1; s_rl[i].window_start = now;
+      } else {
+        s_rl[i].fails++;
+      }
+      return;
+    }
+  for (int i = 0; i < s_rl_n; i++)               /* reuse an expired slot */
+    if (now - s_rl[i].window_start >= RL_WINDOW) {
+      snprintf(s_rl[i].ip, sizeof(s_rl[i].ip), "%s", ip);
+      s_rl[i].fails = 1; s_rl[i].window_start = now;
+      return;
+    }
+  if (s_rl_n < RL_MAX) {                         /* append (table is tiny) */
+    snprintf(s_rl[s_rl_n].ip, sizeof(s_rl[s_rl_n].ip), "%s", ip);
+    s_rl[s_rl_n].fails = 1; s_rl[s_rl_n].window_start = now;
+    s_rl_n++;
+  }
+}
+
+static void login_ok(const char *ip) {           /* success clears the counter */
+  for (int i = 0; i < s_rl_n; i++)
+    if (strcmp(s_rl[i].ip, ip) == 0) s_rl[i].fails = 0;
+}
+
+/* Client address of a connection as "a.b.c.d" or "xx:..:xx" (no port). */
+static void conn_ip(struct mg_connection *c, char *buf, size_t bufsz) {
+  if (c->rem.is_ip6) {
+    inet_ntop(AF_INET6, c->rem.ip, buf, (socklen_t) bufsz);
+  } else {
+    snprintf(buf, bufsz, "%u.%u.%u.%u", c->rem.ip[0], c->rem.ip[1],
+             c->rem.ip[2], c->rem.ip[3]);
+  }
+}
+
 /* ---------------- main HTTP handler --------------------------------------- */
 
 static void fn(struct mg_connection *c, int ev, void *ev_data) {
@@ -788,11 +850,17 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
              now_unix(), (long) time(NULL) - s_boot_time);
     reply_json(c, 200, one);
   }
-  /* --- public: login ------------------------------------------------------ */
+  /* --- public: login (rate-limited against brute force) -------------------- */
   else if (strcmp(uri, "/api/v1/auth/login") == 0) {
+    char ip[48];
+    conn_ip(c, ip, sizeof(ip));                  /* "1.2.3.4" or IPv6 text */
     if (mg_strcmp(hm->method, mg_str("POST")) != 0) {
       status = 405;
       reply_err(c, 405, "use POST");
+    } else if (login_blocked(ip)) {
+      status = 429;
+      reply_err(c, 429, "too many failed logins; wait a minute");
+      fprintf(stderr, "rate-limited login from %s\n", ip);
     } else if (hm->body.len > 4096) {
       status = 400;
       reply_err(c, 400, "invalid JSON body");
@@ -802,8 +870,10 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
       char *pass = mg_json_get_str(js, "$.password");
       if (!db_check(user ? user : "", pass ? pass : "")) {
         status = 401;
+        login_fail(ip);
         reply_err(c, 401, "bad credentials");
       } else {
+        login_ok(ip);
         char tok[512];
         auth_issue_token(user, tok, sizeof(tok));
         char hdr[768];
