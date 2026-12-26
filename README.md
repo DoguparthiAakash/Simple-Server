@@ -16,7 +16,9 @@ Whether you're managing a home lab, a small business infrastructure, or deployin
 - **Raspberry Pi Zero 2 W ready**: hardened systemd profile, cross-compile targets and a 512 MB memory budget — see [`docs/PI-ZERO2W.md`](docs/PI-ZERO2W.md).
 - **App Store**: install/remove optional services — disc servers (samba, nfs), media (jellyfin, minidlna), game servers (cuberite, minetest), office (nextcloud, kiwix), network (pihole, wireguard), and more from the UI or `POST /api/v1/store/<name>/install`.
 - **Metrics History**: the orchestrator samples memory/load/SoC temperature every 5 s into an in-memory ring buffer (~46 KB of RAM, no database) — `GET /api/v1/metrics/history`, live SSE on `/api/v1/metrics/stream`.
+- **Login Rate Limiting**: brute-force protection on `POST /api/v1/auth/login` — 5 failed attempts per client IP within 60 s get HTTP 429 until the window expires; a successful login clears the counter.
 - **Real Storage & Network Data**: `GET /api/v1/storage` lists every mounted disk filesystem with sizes and usage (statvfs), `GET /api/v1/network` lists every interface with its IP, state and RX counters (getifaddrs) — real live data, not placeholders.
+- **Process Monitor**: `GET /api/v1/processes` returns the top memory consumers with a per-process CPU estimate, read directly from `/proc/<pid>/stat` — no `fork(2)`, no `ps(1)`, so it is cheap even on the Pi Zero 2 W. The web UI shows the same list on the dashboard, refreshed every 10 s.
 - **Portable Unix**: one POSIX layer above the kernel — Linux by default on the Pi, BSD/macOS supported by the same binaries.
 
 ## 🚀 Getting Started
@@ -71,8 +73,7 @@ Once running, navigate to `http://<your-server-ip>:9090` in your web browser
 - **Rust `sys-daemon`**: High-performance, low-level hardware daemon utilizing Assembly for deep hardware telemetry (RDTSC) and control.
 - **C/Mongoose web UI** (`ui-c/`): A sub-2 MB web interface for network operation of the node — status + module store, zero JS frameworks, ideal for the Pi Zero 2 W.
 - **Module Store** (`orchestrator/orchestrator.c`, `modstore/`): JSON catalog + idempotent `install.sh` / `remove.sh` / `status.sh` scripts per module. Add a module by adding three scripts and one JSON entry.
-- **custom-os** (`custom-os/`): Scripts that produce a bootable Pi SD-card image (headless WiFi pairing + PuTTY SSH) and a universal x86_64 installer ISO carrying Simple-Server for use on any server OS.
-- **Login Rate Limiting**: brute-force protection on `POST /api/v1/auth/login` — 5 failed attempts per client IP within 60 s get HTTP 429 until the window expires; a successful login clears the counter.
+- **custom-os** (`custom-os/`): Scripts that produce a bootable Pi SD-card image and a universal x86_64 installer ISO carrying Simple-Server for use on any server OS.
 - **Web UI**: Modern, responsive dark glassmorphism design optimized for all devices (Desktop, Tablet, Mobile/IoT).
 
 ## 🛠️ Module Store

@@ -105,6 +105,8 @@ own RSS. 720 samples ≈ 46 KB of RAM — nothing is written to the SD card.
 
 - `GET /api/v1/metrics/history` — full ring buffer as JSON
 - `GET /api/v1/metrics/stream` — SSE, one sample every 5 s
+- `GET /api/v1/processes` — top processes by RSS with a CPU-% estimate,
+  parsed straight from `/proc/<pid>/stat` (no fork, no `ps(1)`)
 - The C web UI (`ui-c/`) draws the same history as a canvas sparkline and
   keeps its own independent copy of the buffer (56 KB), so it works with the
   orchestrator disabled.
