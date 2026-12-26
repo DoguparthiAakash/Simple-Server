@@ -72,6 +72,7 @@ Once running, navigate to `http://<your-server-ip>:9090` in your web browser
 - **C/Mongoose web UI** (`ui-c/`): A sub-2 MB web interface for network operation of the node — status + module store, zero JS frameworks, ideal for the Pi Zero 2 W.
 - **Module Store** (`orchestrator/orchestrator.c`, `modstore/`): JSON catalog + idempotent `install.sh` / `remove.sh` / `status.sh` scripts per module. Add a module by adding three scripts and one JSON entry.
 - **custom-os** (`custom-os/`): Scripts that produce a bootable Pi SD-card image (headless WiFi pairing + PuTTY SSH) and a universal x86_64 installer ISO carrying Simple-Server for use on any server OS.
+- **Login Rate Limiting**: brute-force protection on `POST /api/v1/auth/login` — 5 failed attempts per client IP within 60 s get HTTP 429 until the window expires; a successful login clears the counter.
 - **Web UI**: Modern, responsive dark glassmorphism design optimized for all devices (Desktop, Tablet, Mobile/IoT).
 
 ## 🛠️ Module Store
