@@ -805,6 +805,122 @@ static void network_json(char *buf, size_t bufsz) {
   snprintf(buf + off, bufsz - off, "],\"count\":%d}\n", count);
 }
 
+/* ---------------- real process data (/proc — top CPU + memory) ------------- */
+/* Feeds GET /api/v1/processes: the top memory consumers with a CPU-percentage
+   estimate. Everything is read straight from /proc, no fork(2), no ps(1) —
+   important on the Pi Zero 2 W where forking is expensive. */
+
+#define P_MAX 512    /* processes tracked per scan */
+
+struct pinfo { long long ticks, rss_kb; double cpu_pct; int pid; char name[44]; };
+
+static struct pinfo s_pprev[P_MAX];        /* previous scan, for CPU deltas */
+static int s_pprev_n;
+static long long s_ptotal_prev = -1;       /* previous /proc/stat cpu total */
+static long s_ptime_prev = 0;              /* previous scan wall-clock */
+
+static int pinfo_by_rss(const void *a, const void *b) {
+  long long ra = ((const struct pinfo *) a)->rss_kb;
+  long long rb = ((const struct pinfo *) b)->rss_kb;
+  return rb > ra ? 1 : rb < ra ? -1 : 0;
+}
+
+/* Cumulative CPU jiffies across all cores ("cpu " line of /proc/stat). */
+static long long cpu_total(void) {
+  FILE *f = fopen("/proc/stat", "r");
+  if (f == NULL) return -1;
+  long long total = 0, v;
+  int c = fgetc(f);
+  if (c == 'c')                                   /* first line starts "cpu " */
+    while (fscanf(f, "%lld", &v) == 1) total += v;
+  fclose(f);
+  return total;
+}
+
+static void processes_json(char *buf, size_t bufsz) {
+  static struct pinfo cur[P_MAX];
+  int n = 0;
+  long page = 1;
+#ifdef _SC_PAGESIZE
+  page = sysconf(_SC_PAGESIZE);
+#endif
+  long long total_now = cpu_total();
+  long now = time(NULL);
+  long dt = s_ptime_prev > 0 ? now - s_ptime_prev : 0;
+  long long dtotal = (s_ptotal_prev >= 0 && total_now > s_ptotal_prev)
+                         ? total_now - s_ptotal_prev : 0;
+  double scale = (dtotal > 0 && dt > 0) ? (double) dtotal / dt / 100.0 : 0.0;
+  /* per-core jiffies accumulate across cores; dt is wall seconds, so scale
+     divides core-seconds by wall-seconds*100 — a full core pinned = 100%. */
+
+  DIR *d = opendir("/proc");
+  if (d != NULL) {
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL && n < P_MAX) {
+      char *end;
+      long pid = strtol(e->d_name, &end, 10);
+      if (*end != '\0' || pid <= 0) continue;     /* numeric dirs only */
+      char path[64];
+      snprintf(path, sizeof(path), "/proc/%ld/stat", pid);
+      FILE *f = fopen(path, "r");
+      if (f == NULL) continue;                    /* exited between scans */
+      char line[1024];
+      if (fgets(line, sizeof(line), f) == NULL) { fclose(f); continue; }
+      fclose(f);
+      char *lp = strchr(line, '(');
+      char *rp = strrchr(line, ')');              /* comm may contain ')' */
+      if (lp == NULL || rp == NULL || rp <= lp) continue;
+      *rp = '\0';
+      struct pinfo *p = &cur[n];
+      snprintf(p->name, sizeof(p->name), "%s", lp + 1);
+      long long ut = 0, st = 0, rss = 0;
+      /* after ')': state ppid pgrp session tty tpgid flags minflt cminflt
+         majflt cmajflt | utime stime | cutime cstime prio nice nthr itreal
+         starttime vsize | rss */
+      if (sscanf(rp + 2,
+                 "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u"
+                 "%lld %lld %*d %*d %*d %*d %*d %*u %*u %*u %lld",
+                 &ut, &st, &rss) != 3)
+        continue;
+      p->pid = (int) pid;
+      p->ticks = ut + st;
+      p->rss_kb = rss * page / 1024;
+      p->cpu_pct = 0.0;
+      for (int i = 0; i < s_pprev_n; i++)         /* CPU delta vs last scan */
+        if (s_pprev[i].pid == p->pid) {
+          long long d = p->ticks - s_pprev[i].ticks;
+          p->cpu_pct = (scale > 0.0 && d > 0)
+                           ? (double) d / scale : 0.0;
+          if (p->cpu_pct > 400.0) p->cpu_pct = 400.0;
+          break;
+        }
+      n++;
+    }
+    closedir(d);
+  }
+
+  if (n > 1) qsort(cur, (size_t) n, sizeof(cur[0]), pinfo_by_rss);
+
+  size_t off = 0;
+  int count = 0;
+  off += (size_t) snprintf(buf + off, bufsz - off,
+                           "{\"kind\":\"processes\",\"items\":[");
+  for (int i = 0; i < n && i < 32 && off < bufsz - 512; i++) {
+    off += (size_t) snprintf(buf + off, bufsz - off,
+                             "%s{\"pid\":%d,\"name\":\"%s\",\"rss_kb\":%lld,"
+                             "\"cpu_pct\":%.1f}",
+                             count ? "," : "", cur[i].pid, cur[i].name,
+                             cur[i].rss_kb, cur[i].cpu_pct);
+    count++;
+  }
+  snprintf(buf + off, bufsz - off, "],\"count\":%d}\n", count);
+
+  memcpy(s_pprev, cur, sizeof(cur[0]) * (size_t) n);
+  s_pprev_n = n;
+  s_ptotal_prev = total_now;
+  s_ptime_prev = now;
+}
+
 /* ---------------- login rate limiting (brute-force protection) ------------- */
 /* Fixed-window per-IP limiter: RL_FAILS failed logins within RL_WINDOW
    seconds block new attempts from that address (typical PuTTY/SSH-style
@@ -966,6 +1082,18 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
       char *big = (char *) malloc(REPLY_BIG);
       if (big != NULL) {
         network_json(big, REPLY_BIG);
+        reply_json(c, 200, big);
+        free(big);
+      } else {
+        status = 500;
+        reply_err(c, 500, "out of memory");
+      }
+    } else status = 401;
+  } else if (strcmp(uri, "/api/v1/processes") == 0) {
+    if (auth_guard(c, hm)) {
+      char *big = (char *) malloc(REPLY_BIG);
+      if (big != NULL) {
+        processes_json(big, REPLY_BIG);
         reply_json(c, 200, big);
         free(big);
       } else {
