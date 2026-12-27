@@ -79,6 +79,31 @@
       "name": "syncthing",
       "description": "Continuous file sync between devices, memory-capped for the Pi",
       "version": "1.27"
+    },
+    {
+      "name": "caddy",
+      "description": "Web server / reverse proxy with automatic HTTPS — modern alternative to nginx",
+      "version": "2.7"
+    },
+    {
+      "name": "docker",
+      "description": "Container runtime: run any extra workload as a container on this node",
+      "version": "26"
+    },
+    {
+      "name": "dnsmasq",
+      "description": "Lightweight DNS + DHCP server for the LAN (Pi-perfect, ~1 MB RSS)",
+      "version": "2.90"
+    },
+    {
+      "name": "gitea",
+      "description": "Self-hosted git service (GitHub-like) as a single binary, arm64-ready",
+      "version": "1.22"
+    },
+    {
+      "name": "filebrowser",
+      "description": "Web-based file manager for this node's disks, single binary, ~20 MB RSS",
+      "version": "2.28"
     }
   ]
 }
