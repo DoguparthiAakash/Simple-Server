@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simple-Server</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--fg:#e6edf3;--dim:#8b949e;--ok:#3fb950;--bad:#f85149;--acc:#58a6ff}
+*{box-sizing:border-box;margin:0;font-family:ui-monospace,monospace}
+body{background:var(--bg);color:var(--fg);padding:16px;max-width:720px;margin:0 auto}
+h1{font-size:1.1rem;margin-bottom:12px}
+.card{background:var(--card);border:1px solid #30363d;border-radius:8px;padding:12px;margin-bottom:12px}
+.muted{color:var(--dim);font-size:.8rem}
+.bar{height:6px;background:#21262d;border-radius:3px;margin-top:6px}
+.bar>div{height:6px;background:var(--acc);border-radius:3px}
+.mod{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid #21262d}
+.mod:first-child{border-top:none}
+button{background:#21262d;color:var(--fg);border:1px solid #30363d;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:.8rem}
+button:hover{border-color:var(--acc)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px}
+.on{background:var(--ok)}.off{background:var(--bad)}
+pre{font-size:.7rem;color:var(--dim);white-space:pre-wrap;margin-top:6px}
+#out{margin-top:10px}
+</style>
+</head>
+<body>
+<h1>simple-server</h1>
+<div class="card">
+  <div id="st">loading status...</div>
+  <div class="bar"><div id="membar" style="width:0%"></div></div>
+</div>
+<div class="card">
+  <strong>last hour</strong>
+  <div class="muted">memory % (blue) and 1-min load (green) — updates every 10s</div>
+  <canvas id="chart" width="680" height="90" style="width:100%;height:90px;margin-top:6px"></canvas>
+</div>
+<div class="card">
+  <strong>storage</strong>
+  <div class="muted">mounted disk filesystems — live from statvfs</div>
+  <div id="stor">loading...</div>
+</div>
+<div class="card">
+  <strong>network</strong>
+  <div class="muted">interfaces — live from getifaddrs</div>
+  <div id="net">loading...</div>
+</div>
+<div class="card">
+  <strong>processes</strong>
+  <div class="muted">top memory consumers with cpu % — live from /proc</div>
+  <div id="proc">loading...</div>
+</div>
+<div class="card">
+  <strong>module store</strong>
+  <div class="muted">install and remove optional services on this node</div>
+  <div id="mods">loading catalog...</div>
+</div>
+<div class="card" id="out" hidden><strong>last action output</strong><pre id="olog"></pre></div>
+<script>
+async function j(u,o){const r=await fetch(u,o);return r.json()}
+function esc(s){return (s||'').replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}
+async function status(){
+  try{
+    const s=await j('/api/status');
+    const t=s.temp_c?` &nbsp; soc: ${s.temp_c.toFixed(1)}°C`:'';
+    document.getElementById('st').innerHTML=
+      `load: ${s.load1.toFixed? s.load1.toFixed(2):s.load1} &nbsp; uptime: ${Math.floor(s.uptime_s/3600)}h ${Math.floor(s.uptime_s%3600/60)}m${t}<br>`+
+      `<span class="muted">memory used: ${s.mem_used_pct}% of ${(s.mem_total_kb/1024|0)} MB</span>`;
+    document.getElementById('membar').style.width=s.mem_used_pct+'%';
+  }catch(e){document.getElementById('st').textContent='status unavailable'}
+}
+function drawChart(samples){
+  const cv=document.getElementById('chart'),ctx=cv.getContext('2d');
+  const W=cv.width,H=cv.height,pad=4;
+  ctx.clearRect(0,0,W,H);
+  if(!samples||samples.length<2)return;
+  const step=Math.max(1,Math.floor(samples.length/160));
+  const pts=[];for(let i=0;i<samples.length;i+=step)pts.push(samples[i]);
+  const x=i=>pad+i*(W-2*pad)/(pts.length-1);
+  ctx.strokeStyle='#21262d';ctx.beginPath();
+  for(const y of [.25,.5,.75]){ctx.moveTo(pad,y*H);ctx.lineTo(W-pad,y*H);}
+  ctx.stroke();
+  const line=(key,max,color)=>{
+    ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.beginPath();
+    pts.forEach((p,i)=>{const y=H-pad-(p[key]/max)*(H-2*pad);i?ctx.lineTo(x(i),y):ctx.moveTo(x(i),y)});
+    ctx.stroke();
+  };
+  line('mem_pct',100,'#58a6ff');
+  line('load1',Math.max(1,...pts.map(p=>p.load1)),'#3fb950');
+}
+async function history(){
+  try{
+    const d=await j('/api/history');
+    drawChart(d.samples);
+  }catch(e){/* chart is optional */}
+}
+async function store(){
+  try{
+    const d=await j('/api/store');
+    document.getElementById('mods').innerHTML=(d.modules||[]).map(m=>`
+      <div class="mod">
+        <div><span class="dot ${m.installed?'on':'off'}"></span>${esc(m.name)}
+        <span class="muted">v${esc(m.version)} — ${esc(m.description)}</span>
+        <pre>${esc(m.detail)}</pre></div>
+        <div>
+          ${m.installed?'':'<button onclick="act(\''+m.name+'\',\'install\')">install</button>'}
+          ${m.installed?'<button onclick="act(\''+m.name+'\',\'remove\')">remove</button>':''}
+        </div>
+      </div>`).join('');
+  }catch(e){document.getElementById('mods').textContent='store unavailable'}
+}
+function kb(n){return n>=1048576?(n/1048576).toFixed(1)+' GB':n>=1024?(n/1024).toFixed(1)+' MB':n+' KB'}
+function rx(n){return n<0?'':(n>=1073741824?(n/1073741824).toFixed(2)+' GB':n>=1048576?(n/1048576).toFixed(1)+' MB':(n/1024|0)+' KB')}
+async function storage(){
+  try{
+    const d=await j('/api/storage');
+    document.getElementById('stor').innerHTML=(d.items||[]).map(v=>`
+      <div class="mod">
+        <div>${esc(v.mount)} <span class="muted">${esc(v.type)} — ${kb(v.used_kb)} / ${kb(v.total_kb)}</span>
+        <div class="bar"><div style="width:${Math.min(100,v.used_pct)}%;${v.used_pct>85?'background:var(--bad)':''}"></div></div></div>
+        <span class="muted">${v.used_pct}%</span>
+      </div>`).join('')||'<span class="muted">no disk filesystems found</span>';
+  }catch(e){document.getElementById('stor').textContent='storage unavailable'}
+}
+async function network(){
+  try{
+    const d=await j('/api/network');
+    document.getElementById('net').innerHTML=(d.items||[]).map(i=>`
+      <div class="mod">
+        <div><span class="dot ${i.up?'on':'off'}"></span>${esc(i.name)}
+        <span class="muted">${esc(i.ip)}${i.rx_bytes>=0?' — rx '+rx(i.rx_bytes):''}</span></div>
+        <span class="muted">${esc(i.family)}</span>
+      </div>`).join('')||'<span class="muted">no interfaces</span>';
+  }catch(e){document.getElementById('net').textContent='network unavailable'}
+}
+async function processes(){
+  try{
+    const d=await j('/api/processes');
+    document.getElementById('proc').innerHTML=(d.items||[]).map(p=>`
+      <div class="mod">
+        <div>${p.pid} ${esc(p.name)}
+        <span class="muted">${kb(p.rss_kb)} rss</span></div>
+        <span class="muted">${p.cpu_pct.toFixed(1)}%</span>
+      </div>`).join('')||'<span class="muted">no processes</span>';
+  }catch(e){document.getElementById('proc').textContent='processes unavailable'}
+}
+async function act(name,action){
+  const d=await j('/api/store/'+name+'/'+action,{method:'POST'});
+  document.getElementById('out').hidden=false;
+  document.getElementById('olog').textContent=d.output||d.error||'done';
+  await Promise.all([status(),store()]);
+}
+status();store();history();storage();network();processes();
+setInterval(status,10000);setInterval(history,10000);setInterval(storage,30000);setInterval(network,30000);setInterval(processes,10000);
+</script>
+</body>
+</html>

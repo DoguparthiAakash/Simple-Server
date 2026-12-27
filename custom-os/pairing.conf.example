@@ -1,0 +1,23 @@
+# custom-os/pairing.conf.example — headless pairing configuration for the
+# bootable Pi image (custom-os/build-pi-image.sh).
+#
+# Copy this file to pairing.conf (next to the build script) and edit it, or
+# export the same variables in the environment. Everything is optional and
+# has a sane default.
+
+# Hostname the Pi takes on your network (used by PuTTY too: ssh pi@hostname)
+SS_HOSTNAME=simpleserver
+
+# WiFi the image pairs with on first boot. Leave SS_WIFI_SSID empty to use
+# Ethernet instead. Quote values that contain spaces.
+#SS_WIFI_SSID="Home WiFi"
+#SS_WIFI_PASS="wifipassword"
+
+# SSH / PuTTY login created on the image (userconf.txt). Change the password
+# after the first login!
+SS_USER=pi
+SS_PASS=changeme
+
+# Ports Simple-Server listens on inside the image
+SS_ORCH_PORT=9090
+SS_WEBUI_PORT=8080

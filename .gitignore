@@ -1,5 +1,10 @@
-/server
-/env
-*.log
-__pycache__/
-*.pyc
+# build artifacts
+server
+sys-daemon
+ui-c/webui
+ui-c/mongoose.c
+ui-c/mongoose.h
+orchestrator/orchestrator
+*.o
+# runtime state
+data/

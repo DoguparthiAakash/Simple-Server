@@ -1,0 +1,39 @@
+# Simple-Server orchestrator (pure C) — tuned for Raspberry Pi Zero 2 W.
+# The former Go binary needed 128 MB; this C build idles at ~1 MB RSS.
+# Install: cp deploy/simple-server-pi.service /etc/systemd/system/ && systemctl daemon-reload
+[Unit]
+Description=Simple-Server orchestrator (Pi Zero 2 W profile)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=simpleserver
+Group=simpleserver
+WorkingDirectory=/opt/simple-server
+ExecStart=/opt/simple-server/orchestrator
+Environment=SIMPLE_SERVER_PORT=9090
+Environment=SIMPLE_SERVER_BASE_DIR=/opt/simple-server/modstore
+Environment=SIMPLE_SERVER_DATA_DIR=/var/lib/simple-server
+# Set these to enable auth (leave SIMPLE_SERVER_TOKEN empty for dev mode):
+#Environment=SIMPLE_SERVER_TOKEN=change-me
+Restart=always
+RestartSec=5
+
+# Hard memory ceiling: the C orchestrator idles at ~1 MB, 16 MB is generous
+# (module scripts run as children and are counted in this cgroup).
+MemoryMax=16M
+MemoryHigh=12M
+CPUWeight=80
+OOMScoreAdjust=250
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+# Module Store scripts need to run apt/dnf/systemctl, so they are allowed
+# explicitly instead of giving the whole service superuser:
+NoExecPaths=
+ExecPaths=/usr /bin /opt/simple-server
+
+[Install]
+WantedBy=multi-user.target
