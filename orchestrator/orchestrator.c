@@ -44,6 +44,13 @@
 
 #include "mongoose.h"
 
+/* Build version: injected with -DSS_VERSION="..." by the Makefile; the
+   default keeps hand-rolled `cc` builds self-describing. Exposed via
+   GET /api/v1/version and GET /api/v1/health. */
+#ifndef SS_VERSION
+#define SS_VERSION "1.1.0"
+#endif
+
 /* ---------------- configuration (env, same vars as the Go version) ------- */
 
 static struct {
@@ -60,7 +67,46 @@ static const char *env_str(const char *k, const char *def) {
   return (v && v[0]) ? v : def;
 }
 
+/* Read a KEY=value config file (default /etc/simple-server.conf) into the
+   process environment with setenv(3) in overwrite-never mode, so the same
+   SIMPLE_SERVER_* variables keep working: real environment variables win,
+   the config file provides system-wide defaults. Blank lines and #-comments
+   are ignored; trailing whitespace is trimmed. Lines without '=' are skipped. */
+static void load_config_file(void) {
+  const char *p = getenv("SIMPLE_SERVER_CONFIG");
+  const char *paths[] = {p && p[0] ? p : "/etc/simple-server.conf",
+                         "simple-server.conf"};
+  for (int i = 0; i < 2; i++) {
+    FILE *f = fopen(paths[i], "r");
+    if (f == NULL) continue;
+    char line[512];
+    int loaded = 0;
+    while (fgets(line, sizeof(line), f)) {
+      char *s = line;
+      while (*s == ' ' || *s == '\t') s++;
+      if (*s == '#' || *s == '\n' || *s == '\0') continue;
+      char *eq = strchr(s, '=');
+      if (eq == NULL) continue;
+      *eq = '\0';
+      char *k = s, *v = eq + 1;
+      char *e = v + strlen(v);
+      while (e > v && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ' ||
+                       e[-1] == '\t')) *--e = '\0';
+      while (*v == ' ' || *v == '\t') v++;
+      char *ke = k + strlen(k);
+      while (ke > k && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = '\0';
+      if (k[0] == '\0' || v[0] == '\0') continue;
+      if (getenv(k) == NULL) { setenv(k, v, 0); loaded++; }
+    }
+    fclose(f);
+    if (loaded > 0)
+      fprintf(stderr, "config: loaded %d settings from %s\n", loaded, paths[i]);
+    break;
+  }
+}
+
 static void load_config(void) {
+  load_config_file();
   cfg.http_port = atoi(env_str("SIMPLE_SERVER_PORT", "8081"));
   cfg.max_conns = atoi(env_str("SIMPLE_SERVER_MAX_CONNS", "32"));
   snprintf(cfg.auth_token, sizeof(cfg.auth_token), "%s",
@@ -1006,6 +1052,35 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
              now_unix(), (long) time(NULL) - s_boot_time);
     reply_json(c, 200, one);
   }
+  /* --- public: build version (client UI footer, monitoring scripts) -------- */
+  else if (strcmp(uri, "/api/v1/version") == 0) {
+    char one[160];
+    snprintf(one, sizeof(one),
+             "{\"name\":\"simple-server\",\"version\":\"%s\","
+             "\"uptime_s\":%ld}\n",
+             SS_VERSION, (long) time(NULL) - s_boot_time);
+    reply_json(c, 200, one);
+  }
+  /* --- public: health probe for load balancers and watchdogs ----------------
+     "ok" while memory and root disk are under 90%, "degraded" otherwise. */
+  else if (strcmp(uri, "/api/v1/health") == 0) {
+    struct sample s;
+    sample_now(&s);
+    unsigned long long total = 0, avail = 0;
+    struct statvfs st;
+    if (statvfs("/", &st) == 0) {
+      total = (unsigned long long) st.f_blocks * st.f_frsize;
+      avail = (unsigned long long) st.f_bavail * st.f_frsize;
+    }
+    unsigned disk_pct = total > 0 ? (unsigned) ((total - avail) * 100 / total) : 0;
+    const char *state = (s.mem_pct > 90.0 || disk_pct > 90) ? "degraded" : "ok";
+    reply_json(c, 200,
+               mg_mprintf("{\"status\":\"%s\",\"version\":\"%s\","
+                          "\"mem_pct\":%.1f,\"disk_pct\":%u,\"load1\":%.2f,"
+                          "\"temp_c\":%.1f,\"uptime_s\":%ld}\n",
+                          state, SS_VERSION, s.mem_pct, disk_pct, s.load1,
+                          s.temp_c, (long) time(NULL) - s_boot_time));
+  }
   /* --- public: login (rate-limited against brute force) -------------------- */
   else if (strcmp(uri, "/api/v1/auth/login") == 0) {
     char ip[48];
@@ -1313,8 +1388,8 @@ int main(void) {
     fprintf(stderr, "cannot listen on %s\n", addr);
     return 1;
   }
-  fprintf(stderr, "simple-server orchestrator listening on :%d (data=%s, auth=%s)\n",
-          cfg.http_port, cfg.data_dir,
+  fprintf(stderr, "simple-server orchestrator v%s listening on :%d (data=%s, auth=%s)\n",
+          SS_VERSION, cfg.http_port, cfg.data_dir,
           cfg.auth_token[0] ? "enabled" : "disabled (dev mode)");
 
   /* Fill one sample immediately so the API is never empty at boot, then
