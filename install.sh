@@ -39,6 +39,27 @@ detect_arch() {
     info "Architecture: $ARCH (GOARCH=$GOARCH)"
 }
 
+# ---- Detect previous install (upgrade path) ----
+SS_VERSION="1.1.0"
+PREV_VERSION=""
+detect_previous() {
+    if [ -f /opt/simple-server/VERSION ]; then
+        PREV_VERSION=$(cat /opt/simple-server/VERSION)
+        info "Existing install found: v$PREV_VERSION"
+    fi
+    if [ -n "$PREV_VERSION" ] && [ "$PREV_VERSION" = "$SS_VERSION" ]; then
+        warn "Simple-Server v$SS_VERSION is already installed."
+        read -r -p "Reinstall/repair anyway? [y/N] " ans
+        [ "$ans" = "y" ] || die "Upgrade aborted (nothing changed)."
+    else
+        info "Will install Simple-Server v$SS_VERSION (was: ${PREV_VERSION:-none})"
+    fi
+    # Preserve user data across upgrades; only binaries and web assets are replaced.
+    mkdir -p /opt/simple-server
+    [ -f /opt/simple-server/.env ] && cp /opt/simple-server/.env /opt/simple-server/.env.bak && \
+        info "Backed up existing .env to .env.bak"
+}
+
 # ---- Install System Packages ----
 install_deps() {
     info "Installing system dependencies..."
@@ -154,7 +175,8 @@ install_services() {
 
     systemctl daemon-reload
     systemctl enable simple-server sys-daemon
-    success "Systemd services installed and enabled."
+    echo "$SS_VERSION" > /opt/simple-server/VERSION
+    success "Systemd services installed and enabled (Simple-Server v$SS_VERSION)."
 }
 
 # ---- Start Services ----
@@ -174,6 +196,7 @@ print_summary() {
     echo -e "${GREEN}   Simple-Server Installation Complete!${NC}"
     echo -e "${GREEN}============================================================${NC}"
     echo -e "  Dashboard:   ${CYAN}http://${LOCAL_IP}:9090${NC}"
+    echo -e "  Version:     ${CYAN}v$SS_VERSION${NC}"
     echo -e "  Credentials: ${YELLOW}admin / admin${NC}  (change on first login)"
     echo -e "  Logs:        ${CYAN}journalctl -fu simple-server${NC}"
     echo -e "  Sys-Daemon:  ${CYAN}journalctl -fu sys-daemon${NC}"
@@ -186,6 +209,7 @@ print_summary() {
 
 detect_os
 detect_arch
+detect_previous
 install_deps
 install_go
 install_rust
