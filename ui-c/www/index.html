@@ -17,6 +17,8 @@ h1{font-size:1.1rem;margin-bottom:12px}
 .mod:first-child{border-top:none}
 button{background:#21262d;color:var(--fg);border:1px solid #30363d;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:.8rem}
 button:hover{border-color:var(--acc)}
+input[type=text]{background:#21262d;color:var(--fg);border:1px solid #30363d;border-radius:6px;padding:6px 10px;font-size:.8rem;width:60%}
+input[type=text]:focus{outline:none;border-color:var(--acc)}
 .dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px}
 .on{background:var(--ok)}.off{background:var(--bad)}
 pre{font-size:.7rem;color:var(--dim);white-space:pre-wrap;margin-top:6px}
@@ -24,7 +26,7 @@ pre{font-size:.7rem;color:var(--dim);white-space:pre-wrap;margin-top:6px}
 </style>
 </head>
 <body>
-<h1>simple-server</h1>
+<h1>simple-server <span id="ver" class="muted"></span></h1>
 <div class="card">
   <div id="st">loading status...</div>
   <div class="bar"><div id="membar" style="width:0%"></div></div>
@@ -52,6 +54,8 @@ pre{font-size:.7rem;color:var(--dim);white-space:pre-wrap;margin-top:6px}
 <div class="card">
   <strong>module store</strong>
   <div class="muted">install and remove optional services on this node</div>
+  <div style="margin:8px 0"><input type="text" id="modq" placeholder="search modules (name, description, version)..." oninput="store()">
+  <label class="muted" style="margin-left:8px"><input type="checkbox" id="modinst"> installed only</label></div>
   <div id="mods">loading catalog...</div>
 </div>
 <div class="card" id="out" hidden><strong>last action output</strong><pre id="olog"></pre></div>
@@ -93,10 +97,26 @@ async function history(){
     drawChart(d.samples);
   }catch(e){/* chart is optional */}
 }
+async function version(){
+  try{
+    const v=await j('/api/version');
+    document.getElementById('ver').textContent='v'+(v.version||'?');
+  }catch(e){/* version badge optional */}
+}
+function storeFilter(ms){
+  const q=(document.getElementById('modq').value||'').toLowerCase();
+  const inst=document.getElementById('modinst').checked;
+  return (ms||[]).filter(m=>{
+    if(inst&&!m.installed)return false;
+    if(!q)return true;
+    return (m.name+' '+(m.description||'')+' v'+(m.version||'')).toLowerCase().includes(q);
+  });
+}
 async function store(){
   try{
     const d=await j('/api/store');
-    document.getElementById('mods').innerHTML=(d.modules||[]).map(m=>`
+    const mods=storeFilter(d.modules);
+    document.getElementById('mods').innerHTML=mods.length?mods.map(m=>`
       <div class="mod">
         <div><span class="dot ${m.installed?'on':'off'}"></span>${esc(m.name)}
         <span class="muted">v${esc(m.version)} — ${esc(m.description)}</span>
@@ -105,7 +125,7 @@ async function store(){
           ${m.installed?'':'<button onclick="act(\''+m.name+'\',\'install\')">install</button>'}
           ${m.installed?'<button onclick="act(\''+m.name+'\',\'remove\')">remove</button>':''}
         </div>
-      </div>`).join('');
+      </div>`).join(''):'<span class="muted">no modules match</span>';
   }catch(e){document.getElementById('mods').textContent='store unavailable'}
 }
 function kb(n){return n>=1048576?(n/1048576).toFixed(1)+' GB':n>=1024?(n/1024).toFixed(1)+' MB':n+' KB'}
@@ -149,8 +169,8 @@ async function act(name,action){
   document.getElementById('olog').textContent=d.output||d.error||'done';
   await Promise.all([status(),store()]);
 }
-status();store();history();storage();network();processes();
-setInterval(status,10000);setInterval(history,10000);setInterval(storage,30000);setInterval(network,30000);setInterval(processes,10000);
+version();status();store();history();storage();network();processes();
+setInterval(version,60000);setInterval(status,10000);setInterval(history,10000);setInterval(storage,30000);setInterval(network,30000);setInterval(processes,10000);
 </script>
 </body>
 </html>
