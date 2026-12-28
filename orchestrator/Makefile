@@ -5,6 +5,7 @@
 # vendored source are needed. For the Pi Zero 2 W cross build:
 #   make CC=arm-linux-gnueabihf-gcc
 MG_VERSION ?= 7.14
+SS_VERSION ?= 1.1.0
 CC        ?= cc
 CFLAGS    ?= -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -fno-asynchronous-unwind-tables
 MG_DIR    := ../ui-c
@@ -19,9 +20,15 @@ $(MG_SRC):
 	wget -q $(MONGOOSE_URL).h -O $(MG_DIR)/mongoose.h
 
 orchestrator: orchestrator.c $(MG_SRC)
-	$(CC) $(CFLAGS) -I$(MG_DIR) -o $@ orchestrator.c $(MG_DIR)/mongoose.c
+	$(CC) $(CFLAGS) -I$(MG_DIR) -DSS_VERSION="$(SS_VERSION)" -o $@ orchestrator.c $(MG_DIR)/mongoose.c
+
+install: orchestrator
+	install -Dm755 orchestrator /opt/simple-server/bin/orchestrator
+
+uninstall:
+	rm -f /opt/simple-server/bin/orchestrator
 
 clean:
 	rm -f orchestrator
 
-.PHONY: clean
+.PHONY: clean install uninstall

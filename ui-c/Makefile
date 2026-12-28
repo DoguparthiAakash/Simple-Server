@@ -14,8 +14,9 @@
 #   make CC=aarch64-linux-gnu-gcc
 
 MG_VERSION ?= 7.14
+SS_VERSION ?= 1.1.0
 CC        ?= cc
-CFLAGS    ?= -Os -Wall -Wextra -std=gnu11 -DMG_ENABLE_LINES=0
+CFLAGS    ?= -Os -Wall -Wextra -std=gnu11 -DMG_ENABLE_LINES=0 -DSS_VERSION="$(SS_VERSION)"
 LDFLAGS   ?= -s
 
 MONGOOSE_URL := https://raw.githubusercontent.com/cesanta/mongoose/$(MG_VERSION)/mongoose
