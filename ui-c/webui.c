@@ -8,6 +8,7 @@
  *
  * Endpoints:
  *   GET /              -> ./www/index.html (static)
+ *   GET /api/version   -> build version + uptime
  *   GET /api/status    -> memory, load, uptime, SoC temperature read from /proc
  *   GET /api/history   -> one hour of sampled metrics (in-memory ring buffer)
  *   GET /api/storage   -> mounted disk filesystems with sizes/usage (statvfs)
@@ -30,15 +31,26 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/mount.h>
 #include <sys/statvfs.h>
 #include <time.h>
 
 #include "mongoose.h"
 
+/* Build version: injected with -DSS_VERSION="..." by the Makefile. Exposed
+   via GET /api/version so the web UI footer and scripts can self-identify. */
+#ifndef SS_VERSION
+#define SS_VERSION "1.1.0"
+#endif
+
 static const char *s_http_addr = "http://0.0.0.0:8080";
 static const char *s_root_dir = "./www";
 static const char *s_base_dir = "."; /* directory containing catalog.json + modules/ */
+static time_t s_boot; /* process start, for /api/version uptime */
+
+static volatile sig_atomic_t s_stop = 0;
+static void on_term(int sig) { (void) sig; s_stop = 1; }
 
 static char *read_file(const char *path, long *len) {
   FILE *f = fopen(path, "rb");
@@ -475,7 +487,14 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
   struct mg_http_message *hm = (struct mg_http_message *) ev_data;
   static char buf[8192];
 
-  if (mg_match(hm->uri, mg_str("/api/status"), NULL)) {
+  if (mg_match(hm->uri, mg_str("/api/version"), NULL)) {
+    static char vbuf[160];
+    snprintf(vbuf, sizeof(vbuf),
+             "{\"name\":\"simple-server-webui\",\"version\":\"%s\","
+             "\"uptime_s\":%ld}",
+             SS_VERSION, (long) time(NULL) - s_boot);
+    mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", vbuf);
+  } else if (mg_match(hm->uri, mg_str("/api/status"), NULL)) {
     status_json(buf, sizeof(buf));
     mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", buf);
   } else if (mg_match(hm->uri, mg_str("/api/history"), NULL)) {
@@ -542,6 +561,12 @@ int main(int argc, char *argv[]) {
     if (strcmp(argv[i], "-d") == 0) s_base_dir = argv[i + 1];
     if (strcmp(argv[i], "-w") == 0) s_root_dir = argv[i + 1];
   }
+  signal(SIGPIPE, SIG_IGN);
+  s_boot = time(NULL);
+  /* Graceful shutdown: systemd sends SIGTERM on stop; leave the loop. */
+  struct sigaction sa = {.sa_handler = on_term};
+  sigaction(SIGTERM, &sa, NULL);
+  sigaction(SIGINT, &sa, NULL);
   struct mg_mgr mgr;
   mg_mgr_init(&mgr);
   mg_log_set(MG_LL_ERROR);
@@ -549,12 +574,13 @@ int main(int argc, char *argv[]) {
     fprintf(stderr, "cannot listen on %s\n", s_http_addr);
     return 1;
   }
-  printf("simple-server web UI listening on %s (www=%s, base=%s)\n",
-         s_http_addr, s_root_dir, s_base_dir);
+  printf("simple-server web UI v%s listening on %s (www=%s, base=%s)\n",
+         SS_VERSION, s_http_addr, s_root_dir, s_base_dir);
   /* Sample node health into the history buffer every 5s (~56 KB RAM total). */
   hist_timer(NULL);
   mg_timer_add(&mgr, 5000, MG_TIMER_REPEAT, hist_timer, NULL);
-  for (;;) mg_mgr_poll(&mgr, 200);
+  while (!s_stop) mg_mgr_poll(&mgr, 200);
+  fprintf(stderr, "simple-server web UI: shutting down\n");
   mg_mgr_free(&mgr);
   return 0;
 }
