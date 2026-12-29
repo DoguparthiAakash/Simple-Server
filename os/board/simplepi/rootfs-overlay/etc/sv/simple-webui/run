@@ -1,0 +1,7 @@
+#!/bin/sh
+# runsv unit: Simple-Server web UI (:8080)
+exec 2>&1
+cd /opt/simple-server
+exec /usr/bin/webui -l http://0.0.0.0:8080 \
+    -d /opt/simple-server/modstore \
+    -w /opt/simple-server/ui-c/www

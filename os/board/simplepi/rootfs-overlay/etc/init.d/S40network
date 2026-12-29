@@ -1,0 +1,35 @@
+#!/bin/sh
+# S40network — bring up loopback + wlan0 (the Zero 2 W has no ethernet).
+# wpa_supplicant first, then udhcpc (busybox default script writes
+# /etc/resolv.conf). If no network block exists in /etc/wpa_supplicant.conf
+# yet, print a pointer to /boot/simplepi.conf instead of failing.
+case "$1" in
+  start)
+    ip link set lo up
+    if grep -qs 'network={' /etc/wpa_supplicant.conf; then
+        echo "network: starting wpa_supplicant on wlan0"
+        wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant.conf \
+            -P /var/run/wpa_supplicant.pid
+        udhcpc -i wlan0 -b -t 15 -T 3 \
+            -p /var/run/udhcpc.wlan0.pid \
+            -s /usr/share/udhcpc/default.script
+    else
+        echo "network: wifi not configured — edit /boot/simplepi.conf and reboot"
+    fi
+    ;;
+  stop)
+    [ -f /var/run/udhcpc.wlan0.pid ] && \
+        kill "$(cat /var/run/udhcpc.wlan0.pid)" 2>/dev/null
+    [ -f /var/run/wpa_supplicant.pid ] && \
+        kill "$(cat /var/run/wpa_supplicant.pid)" 2>/dev/null
+    ip link set wlan0 down 2>/dev/null
+    ;;
+  restart|reload)
+    "$0" stop
+    "$0" start
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart}"
+    exit 1
+    ;;
+esac

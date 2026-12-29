@@ -1,0 +1,6 @@
+# generated at build time by scripts/build-os.sh — do not commit
+linux.config
+busybox.config
+lib/firmware/brcm/*.bin
+lib/firmware/brcm/*.txt
+lib/firmware/brcm/*.clm_blob

@@ -1,0 +1,28 @@
+#!/bin/sh
+# S95runsvdir — runit-style service supervision (Alpine heritage).
+# runsvdir polls /etc/sv and starts one runsv per service directory;
+# crashing services are restarted by runsv with a stable sleep backoff.
+DAEMON=/usr/bin/runsvdir
+PIDFILE=/var/run/runsvdir.pid
+case "$1" in
+  start)
+    echo "runsvdir: supervising /etc/sv"
+    "$DAEMON" -P /etc/sv >/dev/null 2>&1 &
+    echo $! > "$PIDFILE"
+    ;;
+  stop)
+    for d in /etc/sv/*; do
+        [ -x "$d/run" ] && sv d "$d" >/dev/null 2>&1
+    done
+    [ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null
+    pkill runsv 2>/dev/null
+    ;;
+  restart|reload)
+    "$0" stop
+    "$0" start
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart}"
+    exit 1
+    ;;
+esac

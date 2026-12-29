@@ -1,0 +1,38 @@
+#
+# SimplePi OS (Buildroot) adjustments on top of bcm2711_defconfig
+# (fetched at build time from the pinned raspberrypi/linux commit —
+# see scripts/build-os.sh, which appends this fragment to it).
+# - headless appliance: wifi built-in, no module tree, no multimedia stack
+#
+# wireless compiled in (no /lib/modules on the appliance)
+CONFIG_WIRELESS=y
+CONFIG_CFG80211=y
+CONFIG_RFKILL=y
+CONFIG_BRCMUTIL=y
+CONFIG_BRCMFMAC=y
+# devtmpfs
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+# no loadable modules: everything needed is built-in
+# CONFIG_MODULES is not set
+# trim desktop/multimedia subsystems (headless server appliance)
+# CONFIG_SOUND is not set
+# CONFIG_SND is not set
+# CONFIG_BT is not set
+# CONFIG_MEDIA_SUPPORT is not set
+# CONFIG_DRM is not set
+# CONFIG_FB is not set
+# boot + storage critical
+CONFIG_MMC=y
+CONFIG_MMC_BLOCK=y
+CONFIG_MMC_BCM2835_MMC=y
+CONFIG_MMC_BCM2835_SDHOST=y
+CONFIG_EXT4_FS=y
+CONFIG_VFAT_FS=y
+CONFIG_NLS_CODEPAGE_437=y
+CONFIG_NLS_ISO8859_1=y
+# serial console (mini-uart on the Zero 2 W GPIO header)
+CONFIG_SERIAL_8250=y
+CONFIG_SERIAL_8250_CONSOLE=y
+CONFIG_SERIAL_8250_BCM2835AUX=y
+CONFIG_PRINTK_TIME=y

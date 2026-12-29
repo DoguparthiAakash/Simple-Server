@@ -1,0 +1,2 @@
+name: SIMPLEPI
+desc: SimplePi OS — minimal Buildroot system for the Raspberry Pi Zero 2 W (musl + busybox + runit supervision + Simple-Server)

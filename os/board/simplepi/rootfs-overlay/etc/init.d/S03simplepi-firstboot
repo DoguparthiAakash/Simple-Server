@@ -1,0 +1,49 @@
+#!/bin/sh
+# S03simplepi-firstboot — DietPi-style provisioning, runs once on first boot:
+#   1. read /boot/simplepi.conf (HOSTNAME / WIFI_SSID / WIFI_PSK)
+#   2. write /etc/hostname + /etc/wpa_supplicant.conf
+#   3. grow the root filesystem to fill the whole SD card (parted+resize2fs)
+# Marker: /var/lib/simplepi/.provisioned
+MARK=/var/lib/simplepi/.provisioned
+[ -f "$MARK" ] && exit 0
+mkdir -p /var/lib/simplepi
+echo "simplepi: first-boot provisioning"
+
+CONF=/boot/simplepi.conf
+if [ -r "$CONF" ]; then
+    HOST=$(sed -n 's/^HOSTNAME=//p' "$CONF" | head -n 1 | tr -d '"')
+    SSID=$(sed -n 's/^WIFI_SSID=//p' "$CONF" | head -n 1 | tr -d '"')
+    PSK=$(sed -n 's/^WIFI_PSK=//p'  "$CONF" | head -n 1 | tr -d '"')
+    if [ -n "$HOST" ]; then
+        echo "$HOST" > /etc/hostname
+        hostname -F /etc/hostname
+        echo "simplepi: hostname set to '$HOST'"
+    fi
+    if [ -n "$SSID" ]; then
+        {
+            echo 'ctrl_interface=DIR=/var/run/wpa_supplicant GROUP=0'
+            echo 'update_config=1'
+            echo 'country=00'
+            printf 'network={\n\tssid="%s"\n' "$SSID"
+            if [ -n "$PSK" ]; then
+                printf '\tpsk="%s"\n' "$PSK"
+            else
+                printf '\tkey_mgmt=NONE\n'
+            fi
+            echo '}'
+        } > /etc/wpa_supplicant.conf
+        chmod 600 /etc/wpa_supplicant.conf
+        echo "simplepi: wifi provisioned for '$SSID'"
+    fi
+fi
+
+# Grow partition 2 and the ext4 filesystem to the end of the card.
+if command -v parted >/dev/null 2>&1 && command -v resize2fs >/dev/null 2>&1; then
+    echo "simplepi: expanding root filesystem (this takes a moment)"
+    parted -s /dev/mmcblk0 resizepart 2 100% 2>/dev/null || true
+    resize2fs /dev/mmcblk0p2 >/dev/null 2>&1 || true
+fi
+
+mkdir -p /var/lib/simplepi
+touch "$MARK"
+echo "simplepi: provisioning complete"

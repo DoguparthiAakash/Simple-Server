@@ -1,0 +1,12 @@
+config BR2_PACKAGE_SIMPLE_SERVER
+        bool "simple-server (orchestrator + webui)"
+        select BR2_PACKAGE_BUSYBOX_SHOW_OTHERS
+        select BR2_PACKAGE_BASH
+        help
+          Simple-Server appliance services: the C/Mongoose orchestrator
+          (REST API on :9090, module store, metrics) and the web UI
+          (C/Mongoose on :8080). Installed under /opt/simple-server with the
+          full module store; supervised by runsv under /etc/sv
+          (runit-style, Alpine-inspired).
+
+          https://github.com/DoguparthiAakash/Simple-Server

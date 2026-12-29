@@ -1,0 +1,14 @@
+#!/bin/sh
+# S49ntp — one-shot time sync in the background (the appliance has no RTC).
+case "$1" in
+  start)
+    ( ntpd -n -q -p pool.ntp.org -p time.cloudflare.com >/dev/null 2>&1 ) &
+    ;;
+  stop)
+    pkill ntpd 2>/dev/null
+    ;;
+  *)
+    echo "Usage: $0 {start|stop}"
+    exit 1
+    ;;
+esac
