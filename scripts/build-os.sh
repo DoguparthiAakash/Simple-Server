@@ -114,7 +114,7 @@ if [ ! -f "$KDIR/.stamp_extracted" ]; then
         curl -sfL -o "$KTARB" \
             "https://github.com/raspberrypi/linux/archive/$KERNEL_SHA.tar.gz"
     fi
-    rm -rf "$KDIR" "$WORK/kext"; mkdir -p "$WORK/kext"
+    rm -rf "$KDIR" "$WORK/kext"; mkdir -p "$WORK/kext" "$(dirname "$KDIR")"
     tar -xzf "$KTARB" -C "$WORK/kext"
     mv "$WORK/kext/linux-$KERNEL_SHA" "$KDIR"
     touch "$KDIR/.stamp_extracted"
