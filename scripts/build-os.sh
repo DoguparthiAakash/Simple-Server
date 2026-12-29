@@ -58,11 +58,26 @@ export LD_LIBRARY_PATH="$(printf '%s' "$LD_LIBRARY_PATH" | sed 's|::*:|:|g; s|^:
 export PATH="$(printf '%s' "$PATH" | sed 's|::*:|:|g; s|^:||; s|:$||')"
 
 # ---- 2. buildroot --------------------------------------------------------
+# fetch <url> <dest> <min_bytes> — unix-stable download: curl retries on
+# transient network failures, then a hard size floor catches truncated
+# responses (a previous run killed mid-transfer used to leave a 42 MB
+# "kernel tarball" that broke tar). rm on any failure so the next run
+# starts clean.
+fetch() {
+    local url="$1" dest="$2" min="${3:-1}"
+    mkdir -p "$(dirname "$dest")"
+    curl -sfL --retry 5 --retry-delay 3 --retry-all-errors -o "$dest" "$url" || {
+        rm -f "$dest"; echo "!! download failed: $url"; return 1; }
+    [ "$(stat -c%s "$dest" 2>/dev/null || echo 0)" -ge "$min" ] || {
+        rm -f "$dest"; echo "!! download truncated/too small: $dest"; return 1; }
+    return 0
+}
+
 BR="${BR:-$WORK/buildroot-$BR_VERSION}"
 if [ ! -f "$BR/Makefile" ]; then
     echo "[os] fetching buildroot $BR_VERSION"
-    curl -sfL -o "$WORK/buildroot-$BR_VERSION.tar.gz" \
-        "https://buildroot.org/downloads/buildroot-$BR_VERSION.tar.gz"
+    fetch "https://buildroot.org/downloads/buildroot-$BR_VERSION.tar.gz" \
+        "$WORK/buildroot-$BR_VERSION.tar.gz" 5000000
     echo "$BR_SHA256  $WORK/buildroot-$BR_VERSION.tar.gz" | sha256sum -c -
     mkdir -p "$BR"
     tar xzf "$WORK/buildroot-$BR_VERSION.tar.gz" -C "$BR" --strip-components=1
@@ -73,15 +88,15 @@ FW="$WORK/fw"; mkdir -p "$FW/brcm"
 if [ ! -s "$FW/start.elf" ]; then
     echo "[os] fetching Pi firmware blobs ($FW_TAG)"
     for f in bootcode.bin start.elf fixup.dat; do
-        curl -sfL -o "$FW/$f" \
-            "https://raw.githubusercontent.com/raspberrypi/firmware/$FW_TAG/boot/$f"
+        fetch "https://raw.githubusercontent.com/raspberrypi/firmware/$FW_TAG/boot/$f" \
+            "$FW/$f" 5000
     done
 fi
 if [ "$(stat -c%s "$FW/brcm/brcmfmac43436-sdio.bin" 2>/dev/null || echo 0)" -lt 100000 ]; then
     echo "[os] fetching brcmfmac43436 wifi firmware (RPi-Distro/firmware-nonfree)"
     for f in brcmfmac43436-sdio.bin brcmfmac43436-sdio.txt brcmfmac43436-sdio.clm_blob; do
-        curl -sfL -o "$FW/brcm/$f" \
-            "https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/master/brcm/$f"
+        fetch "https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/master/brcm/$f" \
+            "$FW/brcm/$f" 500
     done
 fi
 
@@ -90,8 +105,9 @@ fi
 # busybox.config = buildroot's default busybox.config + runit/ntpd applet enables
 BOARD="$REPO/os/board/simplepi"
 echo "[os] deriving kernel + busybox configs"
-curl -sfL -o "$BOARD/linux.config" \
-    "https://raw.githubusercontent.com/raspberrypi/linux/$KERNEL_SHA/arch/arm64/configs/bcm2711_defconfig"
+fetch "https://raw.githubusercontent.com/raspberrypi/linux/$KERNEL_SHA/arch/arm64/configs/bcm2711_defconfig" \
+    "$BOARD/linux.config" 1000
+grep -q '^CONFIG_' "$BOARD/linux.config" || { echo "!! linux.config does not look like a kernel defconfig"; exit 1; }
 cat "$BOARD/linux-fragment" >> "$BOARD/linux.config"
 cp "$BR/package/busybox/busybox.config" "$BOARD/busybox.config"
 for sym in RUNSV RUNSVDIR SV SVLOGD NTPD PGREP PKILL NETSTAT; do
@@ -109,10 +125,16 @@ KTARB="$WORK/dl/linux/linux-$KERNEL_SHA.tar.gz"
 KDIR="$WORK/out/build/linux-custom"
 if [ ! -f "$KDIR/.stamp_extracted" ]; then
     echo "[os] pre-extracting kernel source"
-    if [ ! -s "$KTARB" ]; then
-        mkdir -p "$WORK/dl/linux"
-        curl -sfL -o "$KTARB" \
-            "https://github.com/raspberrypi/linux/archive/$KERNEL_SHA.tar.gz"
+    mkdir -p "$WORK/dl/linux"
+    # Intact 231 MB gzip tarball, or re-download: a partial transfer from an
+    # interrupted run is detected with gzip -t and discarded.
+    if [ -s "$KTARB" ] && gzip -t "$KTARB" 2>/dev/null; then
+        echo "[os] kernel tarball intact ($(du -h "$KTARB" | cut -f1))"
+    else
+        rm -f "$KTARB"
+        fetch "https://github.com/raspberrypi/linux/archive/$KERNEL_SHA.tar.gz" \
+            "$KTARB" 200000000
+        gzip -t "$KTARB" || { echo "!! kernel tarball corrupt"; exit 1; }
     fi
     rm -rf "$KDIR" "$WORK/kext"; mkdir -p "$WORK/kext" "$(dirname "$KDIR")"
     tar -xzf "$KTARB" -C "$WORK/kext"
@@ -127,10 +149,10 @@ fi
 if [ ! -s "$WORK/dl/mongoose-7.14.c" ]; then
     echo "[os] fetching mongoose 7.14 for the simple-server package"
     mkdir -p "$WORK/dl"
-    curl -sfL -o "$WORK/dl/mongoose-7.14.c" \
-        "https://raw.githubusercontent.com/cesanta/mongoose/7.14/mongoose.c"
-    curl -sfL -o "$WORK/dl/mongoose-7.14.h" \
-        "https://raw.githubusercontent.com/cesanta/mongoose/7.14/mongoose.h"
+    fetch "https://raw.githubusercontent.com/cesanta/mongoose/7.14/mongoose.c" \
+        "$WORK/dl/mongoose-7.14.c" 500000
+    fetch "https://raw.githubusercontent.com/cesanta/mongoose/7.14/mongoose.h" \
+        "$WORK/dl/mongoose-7.14.h" 50000
 fi
 
 # ---- 3e. stage the wifi firmware into the rootfs overlay ------------------
