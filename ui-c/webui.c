@@ -9,6 +9,7 @@
  * Endpoints:
  *   GET /              -> ./www/index.html (static)
  *   GET /api/version   -> build version + uptime
+ *   GET /api/info      -> hostname, OS pretty name, kernel, arch, version
  *   GET /api/status    -> memory, load, uptime, SoC temperature read from /proc
  *   GET /api/history   -> one hour of sampled metrics (in-memory ring buffer)
  *   GET /api/storage   -> mounted disk filesystems with sizes/usage (statvfs)
@@ -34,6 +35,8 @@
 #include <signal.h>
 #include <sys/mount.h>
 #include <sys/statvfs.h>
+#include <sys/utsname.h>
+#include <unistd.h>
 #include <time.h>
 
 #include "mongoose.h"
@@ -41,7 +44,7 @@
 /* Build version: injected with -DSS_VERSION="..." by the Makefile. Exposed
    via GET /api/version so the web UI footer and scripts can self-identify. */
 #ifndef SS_VERSION
-#define SS_VERSION "1.1.0"
+#define SS_VERSION "1.2.0"
 #endif
 
 static const char *s_http_addr = "http://0.0.0.0:8080";
@@ -482,6 +485,42 @@ static void processes_json(char *buf, size_t bufsz) {
   s_ptime_prev = now;
 }
 
+/* GET /api/info: appliance identity card — hostname, OS pretty name from
+   /etc/os-release (SimplePi OS on the appliance), kernel release, arch and
+   build version. Lets the dashboard header say WHAT it is talking to. */
+static void info_json(char *buf, size_t bufsz) {
+  char hn[64] = "unknown";
+  if (gethostname(hn, sizeof(hn) - 1) != 0) snprintf(hn, sizeof(hn), "unknown");
+  hn[sizeof(hn) - 1] = '\0';
+  struct utsname u;
+  memset(&u, 0, sizeof(u));
+  uname(&u);
+  char os[96] = "unknown";
+  FILE *f = fopen("/etc/os-release", "r");
+  if (f != NULL) {
+    char line[160];
+    while (fgets(line, sizeof(line), f)) {
+      if (strncmp(line, "PRETTY_NAME=", 12) == 0) {
+        char *s = line + 12, *e = s + strlen(s);
+        while (e > s && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == '"')) e--;
+        if (*s == '"') s++;
+        size_t n = (size_t) (e - s);
+        if (n >= sizeof(os)) n = sizeof(os) - 1;
+        memcpy(os, s, n);
+        os[n] = '\0';
+        break;
+      }
+    }
+    fclose(f);
+  }
+  snprintf(buf, bufsz,
+           "{\"hostname\":\"%s\",\"os\":\"%s\",\"kernel\":\"%s\","
+           "\"arch\":\"%s\",\"version\":\"%s\",\"uptime_s\":%ld}",
+           hn, os, u.release[0] ? u.release : "unknown",
+           u.machine[0] ? u.machine : "unknown", SS_VERSION,
+           (long) time(NULL) - s_boot);
+}
+
 static void fn(struct mg_connection *c, int ev, void *ev_data) {
   if (ev != MG_EV_HTTP_MSG) return;
   struct mg_http_message *hm = (struct mg_http_message *) ev_data;
@@ -494,6 +533,9 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
              "\"uptime_s\":%ld}",
              SS_VERSION, (long) time(NULL) - s_boot);
     mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", vbuf);
+  } else if (mg_match(hm->uri, mg_str("/api/info"), NULL)) {
+    info_json(buf, sizeof(buf));
+    mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", buf);
   } else if (mg_match(hm->uri, mg_str("/api/status"), NULL)) {
     status_json(buf, sizeof(buf));
     mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", buf);
