@@ -1,0 +1,23 @@
+# /etc/inittab — SimplePi OS (busybox init, Alpine-style).
+#
+# sysinit mounts the pseudo-filesystems (proc, /dev via devtmpfs, fstab
+# entries: /run, /tmp, /boot), sets the hostname, then hands over to
+# /etc/init.d/rcS which runs the S* scripts in order:
+#   S03simplepi-firstboot -> S40network -> S49ntp -> S50dropbear -> S95runsvdir
+# Shutdown runs rcK (K* in reverse) then unmounts everything.
+#
+# Consoles: HDMI keyboard on tty1 AND the GPIO serial header (mini-uart,
+# 115200 8N1) — headless-first, like Pi OS Lite, but with a login prompt
+# on both.
+::sysinit:/bin/mount -t proc proc /proc
+::sysinit:/bin/mount -o remount,rw /
+::sysinit:/bin/mkdir -p /dev/pts /dev/shm
+::sysinit:/bin/mount -a
+::sysinit:/bin/hostname -F /etc/hostname
+::sysinit:/etc/init.d/rcS
+
+tty1::respawn:/sbin/getty -L tty1 0 vt100
+ttyS0::respawn:/sbin/getty -L ttyS0 115200 vt100
+
+::shutdown:/etc/init.d/rcK
+::shutdown:/bin/umount -a -r

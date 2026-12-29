@@ -27,6 +27,7 @@ pre{font-size:.7rem;color:var(--dim);white-space:pre-wrap;margin-top:6px}
 </head>
 <body>
 <h1>simple-server <span id="ver" class="muted"></span></h1>
+<div id="host" class="muted" style="margin-bottom:12px"></div>
 <div class="card">
   <div id="st">loading status...</div>
   <div class="bar"><div id="membar" style="width:0%"></div></div>
@@ -103,6 +104,14 @@ async function version(){
     document.getElementById('ver').textContent='v'+(v.version||'?');
   }catch(e){/* version badge optional */}
 }
+async function info(){
+  /* appliance identity: hostname · OS · kernel — one-shot, static facts */
+  try{
+    const d=await j('/api/info');
+    document.getElementById('host').textContent=
+      d.hostname+' · '+d.os+' · '+d.kernel+' · '+d.arch;
+  }catch(e){document.getElementById('host').textContent='';}
+}
 function storeFilter(ms){
   const q=(document.getElementById('modq').value||'').toLowerCase();
   const inst=document.getElementById('modinst').checked;
@@ -169,7 +178,7 @@ async function act(name,action){
   document.getElementById('olog').textContent=d.output||d.error||'done';
   await Promise.all([status(),store()]);
 }
-version();status();store();history();storage();network();processes();
+version();info();status();store();history();storage();network();processes();
 setInterval(version,60000);setInterval(status,10000);setInterval(history,10000);setInterval(storage,30000);setInterval(network,30000);setInterval(processes,10000);
 </script>
 </body>

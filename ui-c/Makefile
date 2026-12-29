@@ -14,7 +14,7 @@
 #   make CC=aarch64-linux-gnu-gcc
 
 MG_VERSION ?= 7.14
-SS_VERSION ?= 1.1.0
+SS_VERSION ?= 1.2.0
 CC        ?= cc
 CFLAGS    ?= -Os -Wall -Wextra -std=gnu11 -DMG_ENABLE_LINES=0 -DSS_VERSION="$(SS_VERSION)"
 LDFLAGS   ?= -s

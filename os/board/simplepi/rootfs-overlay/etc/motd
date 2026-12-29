@@ -6,7 +6,7 @@
 |____/ \___|_|    \_/ \___|_|   |_| \_\\__, |\___|_|  \___/
                                        |___/
 
- SimplePi OS 1.1.0 (Buildroot + musl) — Simple-Server appliance
+ SimplePi OS 1.2.0 (Buildroot + musl) — Simple-Server appliance
  Docs     : https://github.com/DoguparthiAakash/Simple-Server
  WiFi     : edit /boot/simplepi.conf (WIFI_SSID / WIFI_PSK), then reboot
  Web UI   : http://<ip>:8080          API: http://<ip>:9090

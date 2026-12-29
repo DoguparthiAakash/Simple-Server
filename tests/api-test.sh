@@ -5,10 +5,11 @@
 # toolchain needed), boots both on scratch ports with temporary data dirs,
 # and exercises every public/protected endpoint:
 #
-#   orchestrator : ping, version, health, auth login (+ rate limit),
+#   orchestrator : ping, version, uptime, health, auth login (+ rate limit),
 #                  hardware, metrics/history, processes, storage, network,
 #                  module store listing
-#   webui        : version, status, history, storage, network, processes, UI
+#   webui        : version, info, status, history, storage, network,
+#                  processes, UI
 #
 # Usage:  bash tests/api-test.sh          (build if needed + test)
 #         TEST_ONLY=1 bash tests/api-test.sh   (skip the build)
@@ -87,6 +88,8 @@ AUTH=(-H "Authorization: Bearer $TOKEN")
 echo "== orchestrator: public endpoints =="
 check "GET /api/v1/ping"        '"ping":"pong"'   "$ORCH/api/v1/ping"
 check "GET /api/v1/version"     '"version"'       "$ORCH/api/v1/version"
+check "GET /api/v1/uptime"      '"system_uptime_s"' "$ORCH/api/v1/uptime"
+check "GET /api/v1/uptime load" '"load15"'        "$ORCH/api/v1/uptime"
 check "GET /api/v1/health"      '"status":"ok"'   "$ORCH/api/v1/health"
 check "GET /api/v1/health disk" '"disk_pct"'      "$ORCH/api/v1/health"
 
@@ -120,6 +123,8 @@ N=$(echo "$STORE" | tr ',' '\n' | grep -c '"name"')
 
 echo "== webui =="
 check "GET /api/version"   '"version"'    "$WEB/api/version"
+check "GET /api/info"      '"hostname"'   "$WEB/api/info"
+check "GET /api/info os"   '"os"'        "$WEB/api/info"
 check "GET /api/status"    '"mem_used_pct"' "$WEB/api/status"
 check "GET /api/history"   '"samples"'    "$WEB/api/history"
 check "GET /api/storage"   '"items"'      "$WEB/api/storage"

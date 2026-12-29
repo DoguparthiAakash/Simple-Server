@@ -7,9 +7,12 @@ BR2_cortex_a53=y
 
 # system identity (DietPi-style appliance defaults)
 BR2_TARGET_GENERIC_HOSTNAME="simplepi"
-BR2_TARGET_GENERIC_ISSUE="SimplePi OS 1.1.0 — Simple-Server appliance\n"
+BR2_TARGET_GENERIC_ISSUE="SimplePi OS 1.2.0 — Simple-Server appliance\n"
 BR2_TARGET_GENERIC_ROOT_PASSWD="simplepi"
 BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_DEVTMPFS=y
+# gettys are declared explicitly in our Alpine-style /etc/inittab overlay
+# (tty1 + ttyS0) — buildroot's generic getty would add a conflicting respawn.
+# BR2_TARGET_GENERIC_GETTY is not set
 
 # userland: small + unix-stable
 BR2_PACKAGE_BUSYBOX=y

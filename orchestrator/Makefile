@@ -5,7 +5,7 @@
 # vendored source are needed. For the Pi Zero 2 W cross build:
 #   make CC=arm-linux-gnueabihf-gcc
 MG_VERSION ?= 7.14
-SS_VERSION ?= 1.1.0
+SS_VERSION ?= 1.2.0
 CC        ?= cc
 CFLAGS    ?= -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -fno-asynchronous-unwind-tables
 MG_DIR    := ../ui-c

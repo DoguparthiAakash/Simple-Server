@@ -1,7 +1,7 @@
 NAME="SimplePi OS"
-VERSION="1.1.0"
+VERSION="1.2.0"
 ID=simplepi
-VERSION_ID="1.1.0"
-PRETTY_NAME="SimplePi OS 1.1.0 (buildroot/musl, Alpine-style userland)"
+VERSION_ID="1.2.0"
+PRETTY_NAME="SimplePi OS 1.2.0 (buildroot/musl, Alpine-style userland)"
 HOME_URL="https://github.com/DoguparthiAakash/Simple-Server"
 DEFAULT_HOSTNAME="simplepi"
