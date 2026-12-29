@@ -48,7 +48,7 @@
    default keeps hand-rolled `cc` builds self-describing. Exposed via
    GET /api/v1/version and GET /api/v1/health. */
 #ifndef SS_VERSION
-#define SS_VERSION "1.1.0"
+#define SS_VERSION "1.2.0"
 #endif
 
 /* ---------------- configuration (env, same vars as the Go version) ------- */
@@ -1060,6 +1060,28 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
              "\"uptime_s\":%ld}\n",
              SS_VERSION, (long) time(NULL) - s_boot_time);
     reply_json(c, 200, one);
+  }
+  /* --- public: uptime + load averages (watchdogs, monitoring scripts) -------
+     One cheap read of /proc/uptime + /proc/loadavg: system uptime, the
+     process uptime, the boot epoch derived from the two, and the three
+     load averages. No auth needed — same class of data as /health. */
+  else if (strcmp(uri, "/api/v1/uptime") == 0) {
+    double sys_up = 0;
+    double l1 = 0, l5 = 0, l15 = 0;
+    FILE *f = fopen("/proc/uptime", "r");
+    if (f) { if (fscanf(f, "%lf", &sys_up) != 1) sys_up = 0; fclose(f); }
+    f = fopen("/proc/loadavg", "r");
+    if (f) {
+      if (fscanf(f, "%lf %lf %lf", &l1, &l5, &l15) != 3) l1 = l5 = l15 = 0;
+      fclose(f);
+    }
+    reply_json(c, 200,
+               mg_mprintf("{\"system_uptime_s\":%.0f,\"proc_uptime_s\":%ld,"
+                          "\"boot_time\":%ld,\"load1\":%.2f,\"load5\":%.2f,"
+                          "\"load15\":%.2f,\"version\":\"%s\"}\n",
+                          sys_up, (long) time(NULL) - s_boot_time,
+                          (long) (time(NULL) - sys_up),
+                          l1, l5, l15, SS_VERSION));
   }
   /* --- public: health probe for load balancers and watchdogs ----------------
      "ok" while memory and root disk are under 90%, "degraded" otherwise. */
