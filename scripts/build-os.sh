@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# scripts/build-os.sh — build SimplePi OS: a minimal Buildroot-based
+# Raspberry Pi Zero 2 W appliance image (musl + busybox + runit supervision,
+# Alpine-style userland). Fully rootless: no sudo, no loop devices, no chroot.
+#
+# Pipeline:
+#   1. host tool check (flex/bison/m4/bc/cpio/mkfs.vfat/mcopy — extracted
+#      user-space from Debian packages via apt-get download + dpkg -x when
+#      missing, same pattern as the custom-os pipelines)
+#   2. Buildroot 2024.02.3 (pinned + sha256-verified) with the os/ external
+#      tree -> bootlin aarch64 musl toolchain, kernel raspberrypi/linux
+#      rpi-6.6.y pinned by SHA, wifi compiled in, no /lib/modules,
+#      400 MB ext4 rootfs carrying the full Simple-Server stack
+#   3. boot FAT32 via mtools: kernel8.img + bcm2710-rpi-zero-2-w.dtb + Pi
+#      firmware blobs (pinned tag) + config.txt + cmdline.txt + the
+#      DietPi-style /boot/simplepi.conf provisioning file
+#   4. MBR assembly in python (same proven layout as
+#      custom-os/build-image-rootless.sh: p1 FAT32 LBA 64 MB @ 1 MB,
+#      p2 ext4 400 MB, signature 0x55AA)
+#   5. <out>.img + <out>.img.gz + .sha256
+#
+# Usage: bash scripts/build-os.sh [output.img]
+# Env overrides: BR (buildroot dir), WORK, JOBS
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+OUT="${1:-$PWD/simple-server-pi-zero2w-minimal.img}"
+WORK="${WORK:-$REPO/../work/os-build}"
+JOBS="${JOBS:-$(nproc)}"
+BOOT_MB=64
+ROOT_MB=400
+KERNEL_SHA="bba53a117a4a5c29da892962332ff1605990e17a"   # raspberrypi/linux rpi-6.6.y
+FW_TAG="1.20241126"                                     # raspberrypi/firmware
+BR_VERSION="2024.02.3"
+BR_SHA256="ece7844cb9485422705c2b7f3dc07521fd2fbd1a612e835d204b200234103ca3"
+
+mkdir -p "$WORK"
+
+# ---- 1. host tools (user-space extraction, no root) ----------------------
+ensure_tool() { # <cmd> <deb pkg...>
+    command -v "$1" >/dev/null 2>&1 && return 0
+    echo "[os] host tool '$1' missing — extracting user-space copy"
+    local d="$WORK/hosttools" p
+    mkdir -p "$d" && cd "$d"
+    for p in "${@:2}"; do apt-get download "$p" >/dev/null 2>&1 || true; done
+    for deb in ./*.deb; do dpkg -x "$deb" "$d" 2>/dev/null || true; done
+    cd - >/dev/null
+}
+for pair in "flex:flex" "bison:bison" "m4:m4" "bc:bc" "cpio:cpio"; do
+    ensure_tool "${pair%%:*}" "${pair##*:}"
+done
+ensure_tool mkfs.vfat dosfstools
+ensure_tool mcopy mtools
+export PATH="$WORK/hosttools/usr/bin:$WORK/hosttools/usr/sbin:$WORK/hosttools/sbin:$PATH"
+# buildroot rejects empty components (::) in LD_LIBRARY_PATH/PATH — normalize
+LD_LIBRARY_PATH="$WORK/hosttools/usr/lib/x86_64-linux-gnu:$WORK/hosttools/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$(printf '%s' "$LD_LIBRARY_PATH" | sed 's|::*:|:|g; s|^:||; s|:$||')"
+export PATH="$(printf '%s' "$PATH" | sed 's|::*:|:|g; s|^:||; s|:$||')"
+
+# ---- 2. buildroot --------------------------------------------------------
+BR="${BR:-$WORK/buildroot-$BR_VERSION}"
+if [ ! -f "$BR/Makefile" ]; then
+    echo "[os] fetching buildroot $BR_VERSION"
+    curl -sfL -o "$WORK/buildroot-$BR_VERSION.tar.gz" \
+        "https://buildroot.org/downloads/buildroot-$BR_VERSION.tar.gz"
+    echo "$BR_SHA256  $WORK/buildroot-$BR_VERSION.tar.gz" | sha256sum -c -
+    mkdir -p "$BR"
+    tar xzf "$WORK/buildroot-$BR_VERSION.tar.gz" -C "$BR" --strip-components=1
+fi
+
+# ---- 3. firmware blobs ---------------------------------------------------
+FW="$WORK/fw"; mkdir -p "$FW/brcm"
+if [ ! -s "$FW/start.elf" ]; then
+    echo "[os] fetching Pi firmware blobs ($FW_TAG)"
+    for f in bootcode.bin start.elf fixup.dat; do
+        curl -sfL -o "$FW/$f" \
+            "https://raw.githubusercontent.com/raspberrypi/firmware/$FW_TAG/boot/$f"
+    done
+fi
+if [ "$(stat -c%s "$FW/brcm/brcmfmac43436-sdio.bin" 2>/dev/null || echo 0)" -lt 100000 ]; then
+    echo "[os] fetching brcmfmac43436 wifi firmware (RPi-Distro/firmware-nonfree)"
+    for f in brcmfmac43436-sdio.bin brcmfmac43436-sdio.txt brcmfmac43436-sdio.clm_blob; do
+        curl -sfL -o "$FW/brcm/$f" \
+            "https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/master/brcm/$f"
+    done
+fi
+
+# ---- 3b. derive pinned kernel + busybox configs (keeps the repo small) ----
+# linux.config   = bcm2711_defconfig at the pinned SHA + our appliance fragment
+# busybox.config = buildroot's default busybox.config + runit/ntpd applet enables
+BOARD="$REPO/os/board/simplepi"
+echo "[os] deriving kernel + busybox configs"
+curl -sfL -o "$BOARD/linux.config" \
+    "https://raw.githubusercontent.com/raspberrypi/linux/$KERNEL_SHA/arch/arm64/configs/bcm2711_defconfig"
+cat "$BOARD/linux-fragment" >> "$BOARD/linux.config"
+cp "$BR/package/busybox/busybox.config" "$BOARD/busybox.config"
+for sym in RUNSV RUNSVDIR SV SVLOGD NTPD PGREP PKILL NETSTAT; do
+    sed -i "s|^# CONFIG_$sym is not set|CONFIG_$sym=y|" "$BOARD/busybox.config"
+    grep -qs "^CONFIG_$sym=" "$BOARD/busybox.config" || \
+        echo "CONFIG_$sym=y" >> "$BOARD/busybox.config"
+done
+
+# ---- 3c. pre-extract the kernel with the system tar -----------------------
+# Buildroot's host tar can fail on github codeload tarballs with
+# --strip-components ("Directory renamed before its status could be
+# extracted"); extracting without strip-components and renaming the root
+# directory is deterministic everywhere.
+KTARB="$WORK/dl/linux/linux-$KERNEL_SHA.tar.gz"
+KDIR="$WORK/out/build/linux-custom"
+if [ ! -f "$KDIR/.stamp_extracted" ]; then
+    echo "[os] pre-extracting kernel source"
+    if [ ! -s "$KTARB" ]; then
+        mkdir -p "$WORK/dl/linux"
+        curl -sfL -o "$KTARB" \
+            "https://github.com/raspberrypi/linux/archive/$KERNEL_SHA.tar.gz"
+    fi
+    rm -rf "$KDIR" "$WORK/kext"; mkdir -p "$WORK/kext"
+    tar -xzf "$KTARB" -C "$WORK/kext"
+    mv "$WORK/kext/linux-$KERNEL_SHA" "$KDIR"
+    touch "$KDIR/.stamp_extracted"
+    rm -rf "$WORK/kext"
+fi
+
+# ---- 3d. fetch mongoose for the simple-server package ---------------------
+# Local-site buildroot packages skip the download machinery, so the package
+# recipe expects these two files in $(DL_DIR) ($WORK/dl), fetched here.
+if [ ! -s "$WORK/dl/mongoose-7.14.c" ]; then
+    echo "[os] fetching mongoose 7.14 for the simple-server package"
+    mkdir -p "$WORK/dl"
+    curl -sfL -o "$WORK/dl/mongoose-7.14.c" \
+        "https://raw.githubusercontent.com/cesanta/mongoose/7.14/mongoose.c"
+    curl -sfL -o "$WORK/dl/mongoose-7.14.h" \
+        "https://raw.githubusercontent.com/cesanta/mongoose/7.14/mongoose.h"
+fi
+
+# ---- 3e. stage the wifi firmware into the rootfs overlay ------------------
+# The Zero 2 W has no ethernet; without brcmfmac43436 blobs in /lib/firmware
+# the appliance would have no network at all.
+BRCM_DIR="$REPO/os/board/simplepi/rootfs-overlay/lib/firmware/brcm"
+mkdir -p "$BRCM_DIR"
+cp "$FW"/brcm/* "$BRCM_DIR/"
+
+# ---- 4. buildroot build (kernel + musl rootfs + simple-server) -----------
+echo "[os] buildroot defconfig + build (jobs=$JOBS)"
+make -C "$BR" O="$WORK/out" BR2_EXTERNAL="$REPO/os" BR2_DL_DIR="$WORK/dl" \
+    simplepi_defconfig
+make -C "$BR" O="$WORK/out" BR2_DL_DIR="$WORK/dl" -j"$JOBS"
+
+IMAGES="$WORK/out/images"
+[ -f "$IMAGES/Image" ]                 || { echo "!! kernel Image missing"; exit 1; }
+[ -f "$IMAGES/rootfs.ext4" ]           || { echo "!! rootfs.ext4 missing"; exit 1; }
+[ -f "$IMAGES/bcm2710-rpi-zero-2-w.dtb" ] || { echo "!! zero2w dtb missing"; exit 1; }
+
+# sanity: boot-critical kernel options must be built-in
+KCFG=$(ls "$WORK"/out/build/linux-*/.config)
+grep -q '^CONFIG_MMC_BCM2835_SDHOST=y' "$KCFG" || { echo "!! SD host driver not built-in"; exit 1; }
+grep -q '^CONFIG_BRCMFMAC=y'           "$KCFG" || { echo "!! wifi driver not built-in"; exit 1; }
+grep -q '^CONFIG_EXT4_FS=y'            "$KCFG" || { echo "!! ext4 not built-in"; exit 1; }
+grep -q '^# CONFIG_MODULES is not set' "$KCFG" || { echo "!! module tree present"; exit 1; }
+
+# ---- 5. boot partition ---------------------------------------------------
+BOOTFAT="$WORK/bootfat"; rm -rf "$BOOTFAT"; mkdir -p "$BOOTFAT"
+gzip -9 -c "$IMAGES/Image" > "$BOOTFAT/kernel8.img"
+cp "$IMAGES/bcm2710-rpi-zero-2-w.dtb" "$BOOTFAT/"
+cp "$FW/bootcode.bin" "$FW/start.elf" "$FW/fixup.dat" "$BOOTFAT/"
+cat > "$BOOTFAT/config.txt" <<'EOF'
+# SimplePi OS — Raspberry Pi Zero 2 W (buildroot minimal)
+arm_64bit=1
+kernel=kernel8.img
+gpu_mem=16
+enable_uart=1
+disable_splash=1
+dtparam=audio=off
+EOF
+cat > "$BOOTFAT/cmdline.txt" <<'EOF'
+console=tty1 console=serial0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 fsck.repair=yes rootwait
+EOF
+cat > "$BOOTFAT/simplepi.conf" <<'EOF'
+# SimplePi OS first-boot provisioning (DietPi-style).
+# Fill in your wifi credentials, write the card, boot — that's it.
+HOSTNAME=simplepi
+WIFI_SSID=
+WIFI_PSK=
+EOF
+
+truncate -s "${BOOT_MB}M" "$WORK/boot.img"
+mkfs.vfat -F 32 -n BOOT "$WORK/boot.img" $((BOOT_MB * 1024)) >/dev/null
+mcopy -o -s -i "$WORK/boot.img" "$BOOTFAT"/* ::/
+
+# ---- 6. rootfs partition -------------------------------------------------
+cp "$IMAGES/rootfs.ext4" "$WORK/rootfs.img"
+
+# ---- 7. MBR + final image ------------------------------------------------
+python3 - "$WORK" "$OUT" "$BOOT_MB" "$ROOT_MB" <<'PYEOF'
+import sys, struct
+work, img, boot_mb, root_mb = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+with open(img, 'wb') as f:
+    f.truncate((1 + boot_mb + root_mb) * 1024 * 1024)
+    boot_start = 2048                      # sectors (1 MB in)
+    boot_size  = boot_mb * 2048
+    root_start = boot_start + boot_size
+    root_size  = root_mb * 2048
+    def entry(start, size, ptype, bootable):
+        return bytes([bootable]) + bytes((0xFE, 0xFF, 0xFF)) + bytes([ptype]) \
+             + bytes((0xFE, 0xFF, 0xFF)) + struct.pack('<II', start, size)
+    mbr = bytearray(512)
+    mbr[446:462] = entry(boot_start, boot_size, 0x0C, 0x80)  # FAT32 LBA, bootable
+    mbr[462:478] = entry(root_start, root_size, 0x83, 0x00)  # Linux ext4
+    mbr[510:512] = b'\x55\xaa'
+    f.seek(0); f.write(mbr)
+    with open(work + '/boot.img', 'rb') as b: f.seek(boot_start * 512); f.write(b.read())
+    with open(work + '/rootfs.img', 'rb') as r: f.seek(root_start * 512); f.write(r.read())
+PYEOF
+
+gzip -9 -c "$OUT" > "$OUT.gz"
+sha256sum "$OUT" "$OUT.gz" > "$OUT.sha256"
+echo "[os] BUILD OK"
+ls -la "$OUT" "$OUT.gz" "$OUT.sha256"
+echo "[os] flash: dd if=$OUT of=/dev/sdX bs=4M conv=fsync status=progress"
