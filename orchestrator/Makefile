@@ -20,7 +20,7 @@ $(MG_SRC):
 	wget -q $(MONGOOSE_URL).h -O $(MG_DIR)/mongoose.h
 
 orchestrator: orchestrator.c $(MG_SRC)
-	$(CC) $(CFLAGS) -I$(MG_DIR) -DSS_VERSION="$(SS_VERSION)" -o $@ orchestrator.c $(MG_DIR)/mongoose.c
+	$(CC) $(CFLAGS) -I$(MG_DIR) -DSS_VERSION=\"$(SS_VERSION)\" -o $@ orchestrator.c $(MG_DIR)/mongoose.c
 
 install: orchestrator
 	install -Dm755 orchestrator /opt/simple-server/bin/orchestrator

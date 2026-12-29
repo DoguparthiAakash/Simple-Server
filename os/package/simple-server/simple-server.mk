@@ -23,13 +23,16 @@ SIMPLE_SERVER_LICENSE = MIT
 
 # musl + aarch64. Same flags as the repo Makefiles (-O2 orchestrator,
 # -Os webui); $(TARGET_CFLAGS) carries buildroot's arch/PIE/hardening bits.
+# SS_VERSION quotes are shell-escaped (\"...\") so gcc receives a C string
+# literal — unquoted, -DSS_VERSION=1.2.0 becomes a pp-number and dies with
+# "too many decimal points in number" at every use site.
 define SIMPLE_SERVER_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=gnu11 \
-		-I$(@D)/ui-c -DSS_VERSION="$(SIMPLE_SERVER_VERSION)" \
+		-I$(@D)/ui-c -DSS_VERSION=\"$(SIMPLE_SERVER_VERSION)\" \
 		-o $(@D)/orchestrator \
 		$(@D)/orchestrator/orchestrator.c $(DL_DIR)/mongoose-7.14.c
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=gnu11 -Os \
-		-DMG_ENABLE_LINES=0 -I$(@D)/ui-c -DSS_VERSION="$(SIMPLE_SERVER_VERSION)" \
+		-DMG_ENABLE_LINES=0 -I$(@D)/ui-c -DSS_VERSION=\"$(SIMPLE_SERVER_VERSION)\" \
 		-o $(@D)/webui \
 		$(@D)/ui-c/webui.c $(DL_DIR)/mongoose-7.14.c
 endef
