@@ -1,0 +1,123 @@
+# Build SimplePi OS (minimal Buildroot appliance for the Pi Zero 2 W)
+# in CI and publish the image as a GitHub Release asset.
+#
+# Triggers:
+#   - push to main that touches the OS tree, the build script, or this file
+#   - manual run (workflow_dispatch)
+#
+# The build is fully rootless (no loop devices, no chroot): it runs the
+# stock ubuntu-latest runner and scripts/build-os.sh, then publishes
+# .img.gz + .sha256 to the rolling "pi-os-latest" release.
+
+name: build-os
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "os/**"
+      - "scripts/build-os.sh"
+      - ".github/workflows/build-os.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-os-release
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Build SimplePi OS image (Pi Zero 2 W)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space (kernel build needs several GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            flex bison m4 bc cpio dosfstools mtools rsync curl xz-utils python3
+
+      - name: Cache downloads and extracted sources
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/work/_osbuild/dl
+            /home/runner/work/_osbuild/buildroot-2024.02.3
+            /home/runner/work/_osbuild/ksrc
+            /home/runner/work/_osbuild/fw
+          key: osbuild-dl-v1
+          restore-keys: osbuild-dl-
+
+      - name: Build the image
+        working-directory: ${{ runner.temp }}
+        env:
+          WORK: /home/runner/work/_osbuild
+          JOBS: "4"
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/build-os.sh" \
+            simple-server-pi-zero2w-minimal.img
+
+      - name: Verify the artifacts
+        working-directory: ${{ runner.temp }}
+        run: |
+          ls -la simple-server-pi-zero2w-minimal.img \
+                 simple-server-pi-zero2w-minimal.img.gz \
+                 simple-server-pi-zero2w-minimal.img.sha256
+          gzip -t simple-server-pi-zero2w-minimal.img.gz
+          sha256sum -c simple-server-pi-zero2w-minimal.img.sha256
+          echo "--- artifacts verified ---"
+
+      - name: Upload artifact (fallback download path)
+        uses: actions/upload-artifact@v4
+        with:
+          name: simple-server-pi-zero2w-minimal
+          path: |
+            ${{ runner.temp }}/simple-server-pi-zero2w-minimal.img.gz
+            ${{ runner.temp }}/simple-server-pi-zero2w-minimal.img.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish to the rolling pi-os-latest release
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete pi-os-latest --repo "$GITHUB_REPOSITORY" \
+            --cleanup-tag -y || true
+          NOTES="Automated SimplePi OS build from commit $GITHUB_SHA.
+
+          - Target: Raspberry Pi Zero 2 W (bcm2710, aarch64)
+          - 64 MB FAT32 boot partition + 400 MB ext4 rootfs
+          - musl + busybox + runit supervision (Alpine-style userland)
+          - Linux rpi-6.6.y (pinned), wifi compiled in, no /lib/modules
+          - Simple-Server v1.2.0 stack: orchestrator :9090, web UI :8080
+
+          Flash (or use Raspberry Pi Imager / balenaEtcher on the .img.gz):
+
+              gunzip simple-server-pi-zero2w-minimal.img.gz
+              sha256sum -c --ignore-missing simple-server-pi-zero2w-minimal.img.sha256
+              dd if=simple-server-pi-zero2w-minimal.img of=/dev/sdX bs=4M conv=fsync status=progress
+
+          First boot: fill in WIFI_SSID / WIFI_PSK in simplepi.conf on the
+          BOOT partition, write the card, boot. SSH drops to root via serial
+          console (ttyS0) and getty on tty1."
+          gh release create pi-os-latest \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SimplePi OS — Pi Zero 2 W minimal appliance image" \
+            --notes "$NOTES" \
+            simple-server-pi-zero2w-minimal.img.gz \
+            simple-server-pi-zero2w-minimal.img.sha256
