@@ -116,16 +116,20 @@ for sym in RUNSV RUNSVDIR SV SVLOGD NTPD PGREP PKILL NETSTAT; do
         echo "CONFIG_$sym=y" >> "$BOARD/busybox.config"
 done
 
-# ---- 3c. pre-extract the kernel with the system tar -----------------------
-# Buildroot's host tar can fail on github codeload tarballs with
-# --strip-components ("Directory renamed before its status could be
-# extracted"); extracting without strip-components and renaming the root
-# directory is deterministic everywhere.
+# ---- 3c. pre-extract the kernel with the SYSTEM tar -----------------------
+# Buildroot builds its own host tar and that tar races on github codeload
+# tarballs with --strip-components ("Directory renamed before its status
+# could be extracted") — non-deterministic, it killed a full build once.
+# Instead: extract here with the system tar, and hand the tree to buildroot
+# via LINUX_OVERRIDE_SRCDIR (the official local-source mechanism): buildroot
+# rsyncs it into out/build/linux-custom, no tar involved.
 KTARB="$WORK/dl/linux/linux-$KERNEL_SHA.tar.gz"
-KDIR="$WORK/out/build/linux-custom"
-if [ ! -f "$KDIR/.stamp_extracted" ]; then
-    echo "[os] pre-extracting kernel source"
-    mkdir -p "$WORK/dl/linux"
+KSRC="$WORK/ksrc/linux-$KERNEL_SHA"
+FRESH_KSRC=0
+if [ ! -d "$KSRC" ]; then
+    FRESH_KSRC=1
+    echo "[os] pre-extracting kernel source (system tar)"
+    mkdir -p "$WORK/dl/linux" "$WORK/ksrc"
     # Intact 231 MB gzip tarball, or re-download: a partial transfer from an
     # interrupted run is detected with gzip -t and discarded.
     if [ -s "$KTARB" ] && gzip -t "$KTARB" 2>/dev/null; then
@@ -136,23 +140,31 @@ if [ ! -f "$KDIR/.stamp_extracted" ]; then
             "$KTARB" 200000000
         gzip -t "$KTARB" || { echo "!! kernel tarball corrupt"; exit 1; }
     fi
-    rm -rf "$KDIR" "$WORK/kext"; mkdir -p "$WORK/kext" "$(dirname "$KDIR")"
+    rm -rf "$KSRC" "$WORK/kext"; mkdir -p "$WORK/kext"
     tar -xzf "$KTARB" -C "$WORK/kext"
-    mv "$WORK/kext/linux-$KERNEL_SHA" "$KDIR"
-    touch "$KDIR/.stamp_extracted"
+    mv "$WORK/kext/linux-$KERNEL_SHA" "$KSRC"
     rm -rf "$WORK/kext"
+fi
+# On a FRESH extraction wipe any stale override target so buildroot's
+# rsync starts clean; on a resume keep out/build/linux-custom so the
+# kernel's own make continues incrementally (a wipe costs a full rebuild).
+if [ "$FRESH_KSRC" = 1 ]; then
+    rm -rf "$WORK/out/build/linux-custom"
 fi
 
 # ---- 3d. fetch mongoose for the simple-server package ---------------------
 # Local-site buildroot packages skip the download machinery, so the package
 # recipe expects these two files in $(DL_DIR) ($WORK/dl), fetched here.
-if [ ! -s "$WORK/dl/mongoose-7.14.c" ]; then
+# PLAIN names (mongoose.c / mongoose.h): the amalgamated source includes
+# "mongoose.h", and the recipe compiles $(DL_DIR)/mongoose.c in place —
+# versioned filenames would break the #include resolution.
+if [ ! -s "$WORK/dl/mongoose.c" ]; then
     echo "[os] fetching mongoose 7.14 for the simple-server package"
     mkdir -p "$WORK/dl"
     fetch "https://raw.githubusercontent.com/cesanta/mongoose/7.14/mongoose.c" \
-        "$WORK/dl/mongoose-7.14.c" 500000
+        "$WORK/dl/mongoose.c" 500000
     fetch "https://raw.githubusercontent.com/cesanta/mongoose/7.14/mongoose.h" \
-        "$WORK/dl/mongoose-7.14.h" 50000
+        "$WORK/dl/mongoose.h" 50000
 fi
 
 # ---- 3e. stage the wifi firmware into the rootfs overlay ------------------
@@ -163,10 +175,18 @@ mkdir -p "$BRCM_DIR"
 cp "$FW"/brcm/* "$BRCM_DIR/"
 
 # ---- 4. buildroot build (kernel + musl rootfs + simple-server) -----------
+# LINUX_OVERRIDE_SRCDIR: buildroot rsyncs the system-tar-extracted kernel
+# tree instead of downloading/extracting (deterministic, no host-tar race).
 echo "[os] buildroot defconfig + build (jobs=$JOBS)"
 make -C "$BR" O="$WORK/out" BR2_EXTERNAL="$REPO/os" BR2_DL_DIR="$WORK/dl" \
-    simplepi_defconfig
-make -C "$BR" O="$WORK/out" BR2_DL_DIR="$WORK/dl" -j"$JOBS"
+    LINUX_OVERRIDE_SRCDIR="$KSRC" simplepi_defconfig
+# The simple-server package rsyncs the repo (local site) but its extract
+# stamp does NOT track source edits — dirclean it so every run rebuilds it
+# from the CURRENT repo state (2 small C files, ~15 s).
+make -C "$BR" O="$WORK/out" BR2_EXTERNAL="$REPO/os" BR2_DL_DIR="$WORK/dl" \
+    LINUX_OVERRIDE_SRCDIR="$KSRC" simple-server-dirclean >/dev/null 2>&1 || true
+make -C "$BR" O="$WORK/out" BR2_EXTERNAL="$REPO/os" BR2_DL_DIR="$WORK/dl" \
+    LINUX_OVERRIDE_SRCDIR="$KSRC" -j"$JOBS"
 
 IMAGES="$WORK/out/images"
 [ -f "$IMAGES/Image" ]                 || { echo "!! kernel Image missing"; exit 1; }
