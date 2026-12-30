@@ -118,6 +118,12 @@ Requirements on the build host (all rootless): bash, curl, python3, make,
 gcc host tools for buildroot (flex/bison/m4/bc/cpio are auto-extracted into
 user space from Debian packages when missing), ~4 GB disk, ~30–60 min.
 
+**Status: this pipeline has run end-to-end and passed the §8 checklist.**
+Artifacts: `simple-server-pi-zero2w-minimal.img` (487 MB) / `.img.gz`
+(29 MB) / `.sha256`. A `-j4` kernel build can be OOM-killed on 2-core /
+memory-capped CI sandboxes — use `JOBS=2` (or `JOBS=1`) there; the build
+resumes incrementally from `WORK/out` on a re-run.
+
 ```bash
 git clone https://github.com/DoguparthiAakash/Simple-Server.git
 cd Simple-Server
@@ -136,11 +142,21 @@ The script is idempotent and fully pinned:
 | DTB | `broadcom/bcm2710-rpi-zero-2-w` from the same tree |
 | Firmware blobs | `raspberrypi/firmware` tag `1.20241126` |
 | WiFi firmware | `RPi-Distro/firmware-nonfree` `brcm/brcmfmac43436-sdio.{bin,txt,clm_blob}` |
-| Mongoose | `7.14` (downloaded by the package recipe) |
+| Mongoose | `7.14` (staged by the build script into `$(DL_DIR)` under its plain names `mongoose.c`/`mongoose.h`; the package recipe compiles `$(DL_DIR)/mongoose.c` in place — versioned filenames would break the `#include "mongoose.h"` resolution) |
 | Partitions | p1 FAT32 LBA 64 MB @ 1 MB, p2 ext4 400 MB, MBR written by inline python |
 
 The build sanity-checks the resulting kernel config (`MMC_BCM2835_SDHOST`,
 `BRCMFMAC`, `EXT4_FS` all `=y`, `MODULES` unset) before assembling the image.
+
+Two build-reproducibility notes baked into `scripts/build-os.sh`:
+
+- the kernel source is extracted with the **system tar** and handed to
+  buildroot via `LINUX_OVERRIDE_SRCDIR` — buildroot's own host tar races on
+  github codeload tarballs ("Directory renamed before its status could be
+  extracted"), which is non-deterministic and killed a full build once;
+- every download goes through a `fetch()` helper (curl retries, hard size
+  floors, `gzip -t` integrity check on the 231 MB kernel tarball) so a run
+  killed mid-transfer cannot poison the next one.
 
 The `os/` directory is a standard **Buildroot external tree**:
 
@@ -188,3 +204,13 @@ sudo dd if=simple-server-pi-zero2w-minimal.img of=/dev/sdX bs=4M conv=fsync stat
 4. Kernel config sanity (done by the script): wifi/SD/ext4 built-in, no modules.
 5. On hardware: UI answers on :8080, API on :9090, `sv status /etc/sv/*`
    shows both services up after a `sv restart`.
+
+**Verified (items 1–4, off-target):** `BUILD OK` printed; MBR signature
+`55 AA` with p1 `0x0C` bootable @ sector 2048 (64 MB) and p2 `0x83` @
+sector 133120 (400 MB); boot FAT holds all 8 files (kernel8.img 21.8 MB,
+dtb, firmware trio, config/cmdline/simplepi.conf); rootfs inspected with
+debugfs: `/etc/inittab` with getty on `tty1` + `ttyS0`, aarch64 musl
+`/usr/bin/orchestrator` (149 KB) and `webui` (113 KB), `/etc/sv/{simple-server,
+simple-webui}`, 21 modules under `/opt/simple-server/modstore/modules`,
+`/opt/simple-server/VERSION` = `1.2.0`, `/etc/os-release` 1.2.0. Item 5
+needs real hardware.
