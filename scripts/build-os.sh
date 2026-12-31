@@ -81,21 +81,37 @@ if [ ! -f "$BR/Makefile" ]; then
     echo "$BR_SHA256  $WORK/buildroot-$BR_VERSION.tar.gz" | sha256sum -c -
     mkdir -p "$BR"
     tar xzf "$WORK/buildroot-$BR_VERSION.tar.gz" -C "$BR" --strip-components=1
-    # Host-GCC compat: newer host toolchains (GitHub runners) default to C23,
-    # so gnulib's _GL_ATTRIBUTE_NODISCARD expands to [[__nodiscard__]] and m4
-    # 1.4.19 places it after GL_LIST_INLINE/GL_OSET_INLINE — rejected by GCC
-    # (bug 109505): "expected identifier or '(' before 'int'" in gl_oset.h
-    # during the host-m4 build. Older C17-default hosts take the plain
-    # __attribute__ path and are unaffected; the patch is a no-op there.
-    # Stage the upstream gnulib placement fix (786bb6fb, backported for m4
-    # 1.4.19 by OpenWrt packages/devel/m4) into buildroot's package dir;
-    # buildroot applies it to the m4/host-m4 sources automatically.
+    # Host-GCC compat: buildroot 2024.02.3 ships m4 1.4.19, whose vendored
+    # gnulib does not detect gcc >= 15's default -std=gnu23 — host-m4 dies
+    # with "gl_oset.h: error: expected identifier or '(' before 'int'".
+    # The source-level placement patch (gl_list.h/gl_oset.h) fixed only part
+    # of it — CI run #2 still failed. Overwrite the m4 package recipe with
+    # buildroot master's (bump to 1.4.21: commits d9aabc1a + 875d6aed): its
+    # bundled gnulib supports C23, so host-m4 builds on any modern host gcc.
+    # Hash copied from buildroot master's package/m4/m4.hash (PGP-checked).
     mkdir -p "$BR/package/m4"
-    for p in "$REPO"/os/patches/m4/*.patch; do
-        [ -e "$p" ] || continue
-        echo "[os] staging m4 patch: $(basename "$p")"
-        cp -f "$p" "$BR/package/m4/"
-    done
+    cat > "$BR/package/m4/m4.mk" <<'EOF'
+################################################################################
+#
+# m4
+#
+################################################################################
+
+M4_VERSION = 1.4.21
+M4_SOURCE = m4-$(M4_VERSION).tar.xz
+M4_SITE = $(BR2_GNU_MIRROR)/m4
+M4_LICENSE = GPL-3.0+
+M4_LICENSE_FILES = COPYING
+M4_CPE_ID_VENDOR = gnu
+
+$(eval $(host-autotools-package))
+EOF
+    cat > "$BR/package/m4/m4.hash" <<'EOF'
+# Locally calculated after checking pgp signature
+sha256  f25c6ab51548a73a75558742fb031e0625d6485fe5f9155949d6486a2408ab66  m4-1.4.21.tar.xz
+# License files, locally calculated
+sha256  3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  COPYING
+EOF
 fi
 
 # ---- 3. firmware blobs ---------------------------------------------------
