@@ -81,6 +81,21 @@ if [ ! -f "$BR/Makefile" ]; then
     echo "$BR_SHA256  $WORK/buildroot-$BR_VERSION.tar.gz" | sha256sum -c -
     mkdir -p "$BR"
     tar xzf "$WORK/buildroot-$BR_VERSION.tar.gz" -C "$BR" --strip-components=1
+    # Host-GCC compat: newer host toolchains (GitHub runners) default to C23,
+    # so gnulib's _GL_ATTRIBUTE_NODISCARD expands to [[__nodiscard__]] and m4
+    # 1.4.19 places it after GL_LIST_INLINE/GL_OSET_INLINE — rejected by GCC
+    # (bug 109505): "expected identifier or '(' before 'int'" in gl_oset.h
+    # during the host-m4 build. Older C17-default hosts take the plain
+    # __attribute__ path and are unaffected; the patch is a no-op there.
+    # Stage the upstream gnulib placement fix (786bb6fb, backported for m4
+    # 1.4.19 by OpenWrt packages/devel/m4) into buildroot's package dir;
+    # buildroot applies it to the m4/host-m4 sources automatically.
+    mkdir -p "$BR/package/m4"
+    for p in "$REPO"/os/patches/m4/*.patch; do
+        [ -e "$p" ] || continue
+        echo "[os] staging m4 patch: $(basename "$p")"
+        cp -f "$p" "$BR/package/m4/"
+    done
 fi
 
 # ---- 3. firmware blobs ---------------------------------------------------
@@ -197,7 +212,7 @@ IMAGES="$WORK/out/images"
 KCFG=$(ls "$WORK"/out/build/linux-*/.config)
 grep -q '^CONFIG_MMC_BCM2835_SDHOST=y' "$KCFG" || { echo "!! SD host driver not built-in"; exit 1; }
 grep -q '^CONFIG_BRCMFMAC=y'           "$KCFG" || { echo "!! wifi driver not built-in"; exit 1; }
-grep -q '^CONFIG_EXT4_FS=y'            "$KCFG" || { echo "!! ext4 not built-in"; exit 1; }
+grep -q '^CONFIG_EXT4_FS=y'           "$KCFG" || { echo "!! ext4 not built-in"; exit 1; }
 grep -q '^# CONFIG_MODULES is not set' "$KCFG" || { echo "!! module tree present"; exit 1; }
 
 # ---- 5. boot partition ---------------------------------------------------
