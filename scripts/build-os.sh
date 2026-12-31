@@ -81,14 +81,17 @@ if [ ! -f "$BR/Makefile" ]; then
     echo "$BR_SHA256  $WORK/buildroot-$BR_VERSION.tar.gz" | sha256sum -c -
     mkdir -p "$BR"
     tar xzf "$WORK/buildroot-$BR_VERSION.tar.gz" -C "$BR" --strip-components=1
-    # Host-GCC compat: buildroot 2024.02.3 ships m4 1.4.19, whose vendored
-    # gnulib does not detect gcc >= 15's default -std=gnu23 — host-m4 dies
-    # with "gl_oset.h: error: expected identifier or '(' before 'int'".
-    # The source-level placement patch (gl_list.h/gl_oset.h) fixed only part
-    # of it — CI run #2 still failed. Overwrite the m4 package recipe with
-    # buildroot master's (bump to 1.4.21: commits d9aabc1a + 875d6aed): its
-    # bundled gnulib supports C23, so host-m4 builds on any modern host gcc.
-    # Hash copied from buildroot master's package/m4/m4.hash (PGP-checked).
+    # Host-GCC compat: buildroot 2024.02.3's m4 recipe (1.4.19) cannot build
+    # on hosts whose gcc defaults to -std=gnu23 (>= 15, i.e. ubuntu-latest
+    # runners) — the vendored gnulib mis-detects the C standard and host-m4
+    # dies with "gl_oset.h: expected identifier or '(' before 'int'"
+    # (CI runs #1-#3). Two-part fix, staged over the shipped recipe:
+    #   1. bump the package to m4 1.4.21 (buildroot master's own recipe +
+    #      hash, commits d9aabc1a + 875d6aed; tarball PGP-checked upstream);
+    #   2. when host gcc >= 15, force -std=gnu17 for host-m4 (supported
+    #      since gcc 8) — the same workaround upstream buildroot stable
+    #      ships (commit 7a07a9d), so the vendored gnulib takes the plain
+    #      __attribute__ path on ANY future default-std bump.
     mkdir -p "$BR/package/m4"
     cat > "$BR/package/m4/m4.mk" <<'EOF'
 ################################################################################
@@ -103,15 +106,19 @@ M4_SITE = $(BR2_GNU_MIRROR)/m4
 M4_LICENSE = GPL-3.0+
 M4_LICENSE_FILES = COPYING
 M4_CPE_ID_VENDOR = gnu
-
-$(eval $(host-autotools-package))
 EOF
+    if [ "$(gcc -dumpversion 2>/dev/null | cut -d. -f1)" -ge 15 ] 2>/dev/null; then
+        echo 'HOST_M4_CONF_ENV = CFLAGS="$(HOST_CFLAGS) -std=gnu17"' \
+            >> "$BR/package/m4/m4.mk"
+        echo "[os] host gcc >= 15: forcing -std=gnu17 for host-m4"
+    fi
     cat > "$BR/package/m4/m4.hash" <<'EOF'
 # Locally calculated after checking pgp signature
 sha256  f25c6ab51548a73a75558742fb031e0625d6485fe5f9155949d6486a2408ab66  m4-1.4.21.tar.xz
 # License files, locally calculated
 sha256  3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  COPYING
 EOF
+    echo '$(eval $(host-autotools-package))' >> "$BR/package/m4/m4.mk"
 fi
 
 # ---- 3. firmware blobs ---------------------------------------------------
